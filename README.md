@@ -114,10 +114,10 @@ The Maven heap is `-Xms512m -Xmx6g`. `-fn` lets the run continue past a failed m
 
 ### HBase (`HBASE_ODP`, `HBASE_UPSTREAM`)
 
-Two Maven runs, with the `runSmallTests` profile:
+Two Maven runs, with the `runSmallTests` profile. The first one uses `install`, not `package`, so every module jar (including the test jars) is in `~/.m2`. If Maven Central answers HTTP 429 during the test run, the retry resumes at the failed module (`-rf`) and finds the sibling modules there. Before each attempt the `*.lastUpdated` failure markers in `~/.m2/repository` are removed so the failed download is tried again.
 
 ```
-mvn -B -V -ntp -Dfile.encoding=UTF-8 [-Dzookeeper.version=3.8.4] -DskipTests package
+mvn -B -V -ntp -Dfile.encoding=UTF-8 [-Dzookeeper.version=3.8.4] -DskipTests install
 
 mvn -B -V -ntp -Dfile.encoding=UTF-8 [-Dzookeeper.version=3.8.4] \
   -DskipTests=false -Dmaven.test.failure.ignore=true --fail-at-end \

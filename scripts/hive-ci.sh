@@ -849,6 +849,16 @@ EOF
 purge_repo_failures() {
     local repo="$HOME/.m2/hive-ci/$PROJECT"
     local list pom
+    case "$PROJECT" in
+        hbase-*)
+            # HBase uses the default ~/.m2. Only the failure markers go, so a
+            # 429 on one download is retried instead of being remembered.
+            if [ -d "$HOME/.m2/repository" ]; then
+                find "$HOME/.m2/repository" -type f -name '*.lastUpdated' -delete 2>/dev/null || true
+            fi
+            return 0
+            ;;
+    esac
     [ -d "$repo" ] || return 0
     find "$repo" -type f \( -name '*.lastUpdated' -o -name '*.part' \) -delete
     list=$(mktemp)
@@ -1023,9 +1033,11 @@ hbase_build() {
     : > "$REMOTE_ROOT/results/maven-command.txt"
     export MAVEN_OPTS="${MAVEN_OPTS:--Xmx2g}"
     printf 'MAVEN_OPTS=%s\n' "$MAVEN_OPTS"
-    printf 'Phase 1: package every module without running tests.\n'
-    run_maven_phase "$log" truncate "${common[@]}" -DskipTests package
-    printf 'Maven package exit code: %s\n' "$mvn_rc"
+    # install, not package: the module jars (including the test jars) must be in
+    # ~/.m2 so that a retry after HTTP 429 can resume with -rf at one module.
+    printf 'Phase 1: build and install every module without running tests.\n'
+    run_maven_phase "$log" truncate "${common[@]}" -DskipTests install
+    printf 'Maven install exit code: %s\n' "$mvn_rc"
     if [ "$mvn_rc" != "0" ]; then
         printf 'Maven exit code: %s\n' "$mvn_rc"
         exit "$mvn_rc"
