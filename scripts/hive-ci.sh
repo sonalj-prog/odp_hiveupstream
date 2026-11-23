@@ -798,6 +798,23 @@ remote_checkout() {
     fi
 }
 
+write_central_mirror_settings() {
+    local dest="$1"
+    cat > "$dest" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+  <mirrors>
+    <mirror>
+      <id>acceldata-central-mirror</id>
+      <name>Acceldata mirror of Maven Central</name>
+      <url>https://repo1.acceldata.dev/repository/odp-central/</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>
+EOF
+}
+
 write_odp_settings() {
     local dest="$1"
     cat > "$dest" << 'EOF'
@@ -1021,15 +1038,18 @@ hbase_build() {
     local -a common=(-B -V -ntp -Dfile.encoding=UTF-8)
     if [ "$PROJECT" = "hbase-odp" ]; then
         common+=("-Dzookeeper.version=$zk")
-        printf 'ODP HBase: zookeeper.version=%s, profile %s, Maven settings.xml left as is.\n' "$zk" "$profile"
+        printf 'ODP HBase: zookeeper.version=%s, profile %s.\n' "$zk" "$profile"
     else
-        printf 'Apache HBase: profile %s, Maven settings.xml left as is.\n' "$profile"
+        printf 'Apache HBase: profile %s.\n' "$profile"
     fi
-    if [ -f "$HOME/.m2/settings.xml" ]; then
-        printf 'Existing ~/.m2/settings.xml found and preserved.\n'
-    else
-        printf 'No ~/.m2/settings.xml on this host.\n'
-    fi
+    # Maven Central rate-limits this host's IP (HTTP 429), and every retry hit it
+    # again on the first plugin download. Route central through the Acceldata
+    # mirror that the ODP builds already use. The file is per run, so the host's
+    # own ~/.m2/settings.xml is not changed.
+    local settings="$REMOTE_ROOT/hbase-settings.xml"
+    write_central_mirror_settings "$settings"
+    common+=(--settings="$settings")
+    printf 'Maven Central is served by https://repo1.acceldata.dev/repository/odp-central/ for this run.\n'
     : > "$REMOTE_ROOT/results/maven-command.txt"
     export MAVEN_OPTS="${MAVEN_OPTS:--Xmx2g}"
     printf 'MAVEN_OPTS=%s\n' "$MAVEN_OPTS"
