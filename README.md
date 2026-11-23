@@ -126,7 +126,7 @@ mvn -B -V -ntp -Dfile.encoding=UTF-8 [-Dzookeeper.version=3.8.4] \
 
 `-Dzookeeper.version=3.8.4` is added for `HBASE_ODP` only. ODP HBase asks for a `3.8.4.3.3.6.6-SNAPSHOT` ZooKeeper that is not published. Apache HBase does not need it.
 
-The remote `~/.m2/settings.xml` is never replaced, because it carries the Maven mirror configuration the build relies on. HBase uses the default `~/.m2` repository and does not pass `--settings`. HBase also defines the profiles `runDevTests` and `runAllTests`. The pipeline runs `runSmallTests`. `hbase_build` reads the environment variables `TEST_PROFILE` and `ODP_ZOOKEEPER_VERSION` if you need a different profile or ZooKeeper version.
+HBase downloads through the Acceldata mirror of Maven Central, `https://repo1.acceldata.dev/repository/odp-central/`. Maven Central itself rate-limited the target host (HTTP 429) on the first plugin download in build 25, and the mirror avoids that. The build writes a per-run `hbase-settings.xml` with a `central` mirror and passes it with `--settings`. The host's own `~/.m2/settings.xml` is not read or changed for HBase, and HBase uses the default `~/.m2` repository. HBase also defines the profiles `runDevTests` and `runAllTests`. The pipeline runs `runSmallTests`. `hbase_build` reads the environment variables `TEST_PROFILE` and `ODP_ZOOKEEPER_VERSION` if you need a different profile or ZooKeeper version.
 
 ## Reports
 
