@@ -1,0 +1,1220 @@
+#!/usr/bin/env bash
+# Remote Hive build driver used by the Jenkinsfile.
+# Local phases run on the Jenkins executor (usdc_runner) and SSH to the typed IP.
+# Remote phases run on that IP. The executor is not the OS under test.
+#
+# If you change this file, regenerate the base64 copy inside the Jenkinsfile
+# before updating the Jenkins job. The job script is stored inline and does
+# not read this file from git.
+
+set -euo pipefail
+
+PHASE="${1:-}"
+
+REQUIRED_JAVA_MAJOR="${REQUIRED_JAVA_MAJOR:-17}"
+REQUIRED_MAVEN_VERSION="${REQUIRED_MAVEN_VERSION:-3.9.16}"
+FORK_COUNT="${FORK_COUNT:-4}"
+
+die() {
+    printf 'ERROR: %s\n' "$*" >&2
+    exit 1
+}
+
+ip_ok() {
+    local ip="$1" octet
+    [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    local IFS=.
+    # shellcheck disable=SC2206
+    local parts=($ip)
+    [ "${#parts[@]}" -eq 4 ] || return 1
+    for octet in "${parts[@]}"; do
+        if [ "$((10#$octet))" -gt 255 ]; then
+            return 1
+        fi
+    done
+}
+
+os_fields() {
+    local file="$1"
+    [ -r "$file" ] || die "Cannot read $file"
+    ID=$(sed -n 's/^ID=//p' "$file" | head -n 1 | tr -d '"')
+    VERSION_ID=$(sed -n 's/^VERSION_ID=//p' "$file" | head -n 1 | tr -d '"')
+    ID_LIKE=$(sed -n 's/^ID_LIKE=//p' "$file" | head -n 1 | tr -d '"')
+    PRETTY_NAME=$(sed -n 's/^PRETTY_NAME=//p' "$file" | head -n 1 | tr -d '"')
+}
+
+os_matches() {
+    local file="$1" expected="$2"
+    local ID="" VERSION_ID="" ID_LIKE="" PRETTY_NAME="" major
+    os_fields "$file"
+    major="${VERSION_ID%%.*}"
+    case "$expected" in
+        rhel8|rhel9|rhel10)
+            local want="${expected#rhel}"
+            if [ "$major" != "$want" ]; then
+                printf 'BAD %s is %s, not RHEL %s\n' "${CLUSTER_IP:-the host}" "${PRETTY_NAME:-unknown}" "$want"
+                return 1
+            fi
+            case " $ID $ID_LIKE " in
+                *" rhel "*|*" centos "*|*" rocky "*|*" almalinux "*|*" ol "*)
+                    if [ "$ID" != "rhel" ]; then
+                        printf 'WARN %s is %s (accepted as the RHEL %s target)\n' "${CLUSTER_IP:-the host}" "${PRETTY_NAME:-$ID}" "$want"
+                    else
+                        printf 'OK %s\n' "${PRETTY_NAME:-RHEL $want}"
+                    fi
+                    return 0
+                    ;;
+            esac
+            printf 'BAD %s is %s, not RHEL %s\n' "${CLUSTER_IP:-the host}" "${PRETTY_NAME:-unknown}" "$want"
+            return 1
+            ;;
+        ubuntu20)
+            if [ "$ID" = "ubuntu" ] && [ "$VERSION_ID" = "20.04" ]; then
+                printf 'OK %s\n' "${PRETTY_NAME:-Ubuntu 20.04}"
+                return 0
+            fi
+            printf 'BAD %s is %s, not Ubuntu 20.04\n' "${CLUSTER_IP:-the host}" "${PRETTY_NAME:-unknown}"
+            return 1
+            ;;
+        ubuntu22)
+            if [ "$ID" = "ubuntu" ] && [ "$VERSION_ID" = "22.04" ]; then
+                printf 'OK %s\n' "${PRETTY_NAME:-Ubuntu 22.04}"
+                return 0
+            fi
+            printf 'BAD %s is %s, not Ubuntu 22.04\n' "${CLUSTER_IP:-the host}" "${PRETTY_NAME:-unknown}"
+            return 1
+            ;;
+        *)
+            printf 'BAD unknown expected OS %s\n' "$expected"
+            return 1
+            ;;
+    esac
+}
+
+self_test() {
+    ip_ok "10.101.11.13" || die "10.101.11.13 should be a valid IP"
+    if ip_ok "10.101.11.256"; then die "256 should be rejected"; fi
+    if ip_ok "http://10.101.11.13"; then die "URL should be rejected"; fi
+    if ip_ok "10.101.11.13,10.101.11.14"; then die "list should be rejected"; fi
+    local tmp
+    tmp=$(mktemp)
+    printf '%s\n' 'ID="rhel"' 'VERSION_ID="8.10"' 'ID_LIKE="fedora"' 'PRETTY_NAME="Red Hat Enterprise Linux 8.10"' > "$tmp"
+    os_matches "$tmp" rhel8 | grep -q '^OK ' || die "RHEL 8 fixture should match"
+    if os_matches "$tmp" ubuntu22 >/dev/null; then die "RHEL fixture matched Ubuntu"; fi
+    printf '%s\n' 'ID=ubuntu' 'VERSION_ID="22.04"' 'PRETTY_NAME="Ubuntu 22.04.5 LTS"' > "$tmp"
+    os_matches "$tmp" ubuntu22 | grep -q '^OK ' || die "Ubuntu 22 fixture should match"
+    if os_matches "$tmp" rhel8 >/dev/null; then die "Ubuntu fixture matched RHEL"; fi
+    rm -f "$tmp"
+    local src
+    src=$(mktemp)
+    printf '%s\n' '    assertNotNull(insertMessage.getFiles());' > "$src"
+    patch_odp_assert_not_null "$src" >/dev/null
+    grep -q '    Assert.assertNotNull(insertMessage.getFiles());' "$src" || die "patch should qualify assertNotNull"
+    patch_odp_assert_not_null "$src" >/dev/null
+    if grep -q 'Assert\.Assert\.' "$src"; then
+        die "patch should not qualify assertNotNull twice"
+    fi
+    rm -f "$src"
+    local pom
+    pom=$(mktemp)
+    cat > "$pom" << 'EOF'
+    <version>4.1.0.3.3.6.6-SNAPSHOT</version>
+    <artifactId>guice</artifactId>
+    <version>4.1.0.3.3.6.6-SNAPSHOT</version>
+    <artifactId>guice-multibindings</artifactId>
+    <version>4.1.0.3.3.6.6-SNAPSHOT</version>
+    <artifactId>guice-servlet</artifactId>
+    <version>4.1.0.3.3.6.6-SNAPSHOT</version>
+EOF
+    patch_odp_qtest_guice "$pom" >/dev/null
+    grep -q '<version>4.1.0.3.3.6.6-SNAPSHOT</version>' "$pom" || die "qtest patch removed the module version"
+    [ "$(grep -c '<version>4.1.0</version>' "$pom")" = "3" ] || die "qtest patch should rewrite three Guice versions"
+    rm -f "$pom"
+    printf 'self-test-ok\n'
+}
+
+# ODP-main calls assertNotNull on this one line without a static import.
+# Every other call in the file is Assert.assertNotNull. testCompile fails,
+# phase 1 exits 1, and no test runs. Qualifying this call lets hcatalog-unit
+# compile. Apache Hive 4.1.0 does not have this line.
+patch_odp_assert_not_null() {
+    local f="$1"
+    [ -f "$f" ] || return 0
+    if ! grep -Eq '(^|[^A-Za-z_.])assertNotNull\(insertMessage\.getFiles\(\)\);' "$f"; then
+        if grep -Fq 'Assert.assertNotNull(insertMessage.getFiles());' "$f"; then
+            printf 'ODP hcatalog-unit assertNotNull is already qualified.\n'
+        else
+            printf 'WARN ODP hcatalog-unit patch target was not found. Test compile may still fail.\n'
+        fi
+        return 0
+    fi
+    local tmp
+    tmp=$(mktemp)
+    sed 's/\([^A-Za-z_.]\)assertNotNull(insertMessage\.getFiles());/\1Assert.assertNotNull(insertMessage.getFiles());/' "$f" > "$tmp"
+    mv "$tmp" "$f"
+    printf 'Patched TestDbNotificationListener: bare assertNotNull is now Assert.assertNotNull so hcatalog-unit compiles and tests can run.\n'
+}
+
+# itests/qtest hardcodes Guice, guice-multibindings, and guice-servlet at
+# 4.1.0.3.3.6.6-SNAPSHOT. That is not a Guice release, so Maven asks Central,
+# Central answers 429, and phase 1 stops before any test. Apache Hive 4.1.0
+# uses 4.1.0. The module's own version stays on the ODP snapshot.
+patch_odp_qtest_guice() {
+    local f="$1" tmp count
+    [ -f "$f" ] || return 0
+    tmp=$(mktemp)
+    awk '
+        BEGIN { n = 0; g = 0 }
+        $0 ~ /<artifactId>guice<\/artifactId>/ { g = 1 }
+        $0 ~ /<artifactId>guice-multibindings<\/artifactId>/ { g = 1 }
+        $0 ~ /<artifactId>guice-servlet<\/artifactId>/ { g = 1 }
+        g && index($0, "<version>4.1.0.3.3.6.6-SNAPSHOT</version>") {
+            sub(/4\.1\.0\.3\.3\.6\.6-SNAPSHOT/, "4.1.0")
+            g = 0
+            n++
+        }
+        { print }
+        END { print n > "/dev/stderr" }
+    ' "$f" > "$tmp" 2> "$tmp.count"
+    count=$(tr -d '[:space:]' < "$tmp.count")
+    mv "$tmp" "$f"
+    rm -f "$tmp.count"
+    if [ "$count" = "3" ]; then
+        printf 'Patched itests/qtest Guice dependencies from 4.1.0.3.3.6.6-SNAPSHOT to 4.1.0.\n'
+    elif [ "$count" = "0" ]; then
+        printf 'ODP qtest Guice versions were already 4.1.0, or the bad version was not found.\n'
+    else
+        printf 'WARN patched %s qtest Guice versions; expected 3.\n' "$count"
+    fi
+}
+
+# Surefire 3.5.1 calls EngineDiscoveryRequest.getOutputDirectoryProvider().
+# ODP Hadoop brings an older JUnit Platform jar, discovery throws, and the
+# reactor stops. Manage Platform 1.11.2 (the JUnit 5.11.2 line) in
+# dependencyManagement only. A direct test-scoped dependency overrides the
+# compile classpath and breaks hive-shims-common and hive-testutils.
+patch_odp_junit_platform() {
+    local f="$1" tmp
+    [ -f "$f" ] || return 0
+    if grep -q 'junit-platform-launcher' "$f"; then
+        printf 'ODP root POM already manages junit-platform-launcher.\n'
+        return 0
+    fi
+    tmp=$(mktemp)
+    awk '
+        /<dependencyManagement>/ { dm = 1 }
+        dm && /<dependencies>/ {
+            print
+            print "      <dependency>"
+            print "        <groupId>org.junit.platform</groupId>"
+            print "        <artifactId>junit-platform-commons</artifactId>"
+            print "        <version>1.11.2</version>"
+            print "      </dependency>"
+            print "      <dependency>"
+            print "        <groupId>org.junit.platform</groupId>"
+            print "        <artifactId>junit-platform-engine</artifactId>"
+            print "        <version>1.11.2</version>"
+            print "      </dependency>"
+            print "      <dependency>"
+            print "        <groupId>org.junit.platform</groupId>"
+            print "        <artifactId>junit-platform-launcher</artifactId>"
+            print "        <version>1.11.2</version>"
+            print "      </dependency>"
+            print "      <dependency>"
+            print "        <groupId>org.junit.jupiter</groupId>"
+            print "        <artifactId>junit-jupiter-engine</artifactId>"
+            print "        <version>5.11.2</version>"
+            print "      </dependency>"
+            dm = 0
+            n = 1
+            next
+        }
+        { print }
+        END { if (n != 1) exit 1 }
+    ' "$f" > "$tmp" || {
+        rm -f "$tmp"
+        printf 'WARN could not pin JUnit Platform in the ODP root POM.\n'
+        return 0
+    }
+    mv "$tmp" "$f"
+    printf 'Patched ODP root POM: dependencyManagement pins JUnit Platform 1.11.2 so every module can discover tests.\n'
+}
+
+# dependencyManagement did not win on hive-standalone-metastore-server: Surefire
+# 3.5.1 still loaded an older EngineDiscoveryRequest and aborted the module.
+# A direct test dependency is nearest and wins. The same jars are added to the
+# Surefire plugin classloader. This is not a parent <dependencies> entry, which
+# is what broke hive-shims-common and hive-testutils in build 15.
+patch_odp_metastore_surefire() {
+    local root="$1" server pom tmp
+    [ -d "$root" ] || return 0
+    server="$root/standalone-metastore/metastore-server/pom.xml"
+    pom="$root/pom.xml"
+    if [ -f "$server" ] && ! grep -q 'junit-platform-launcher' "$server"; then
+        tmp=$(mktemp)
+        awk '
+            /<artifactId>hive-standalone-metastore-server<\/artifactId>/ { mark = 1 }
+            mark && /<dependencies>/ && !n {
+                print
+                print "      <dependency>"
+                print "        <groupId>org.junit.platform</groupId>"
+                print "        <artifactId>junit-platform-commons</artifactId>"
+                print "        <version>1.11.2</version>"
+                print "        <scope>test</scope>"
+                print "      </dependency>"
+                print "      <dependency>"
+                print "        <groupId>org.junit.platform</groupId>"
+                print "        <artifactId>junit-platform-engine</artifactId>"
+                print "        <version>1.11.2</version>"
+                print "        <scope>test</scope>"
+                print "      </dependency>"
+                print "      <dependency>"
+                print "        <groupId>org.junit.platform</groupId>"
+                print "        <artifactId>junit-platform-launcher</artifactId>"
+                print "        <version>1.11.2</version>"
+                print "        <scope>test</scope>"
+                print "      </dependency>"
+                print "      <dependency>"
+                print "        <groupId>org.junit.jupiter</groupId>"
+                print "        <artifactId>junit-jupiter-engine</artifactId>"
+                print "        <version>5.11.2</version>"
+                print "        <scope>test</scope>"
+                print "      </dependency>"
+                n = 1
+                next
+            }
+            { print }
+            END { if (n != 1) exit 1 }
+        ' "$server" > "$tmp" || {
+            rm -f "$tmp"
+            printf 'WARN could not patch Hive Metastore Server test dependencies.\n'
+            return 0
+        }
+        mv "$tmp" "$server"
+        printf 'Patched Hive Metastore Server: test classpath uses JUnit Platform 1.11.2.\n'
+    fi
+}
+
+# Child modules of one POM, skipping <profiles>. The itests profile is what
+# turns the 55-module reactor into 75, so those modules must not be listed.
+pom_child_modules() {
+    awk '
+        /<profiles>/ { depth++ }
+        depth > 0 && /<\/profiles>/ { depth--; next }
+        depth > 0 { next }
+        /<modules>/ { mods = 1; next }
+        /<\/modules>/ { mods = 0; next }
+        mods && /<module>/ {
+            line = $0
+            sub(/^.*<module>/, "", line)
+            sub(/<\/module>.*$/, "", line)
+            gsub(/[ \t\r]/, "", line)
+            if (line != "") print line
+        }
+    ' "$1"
+}
+
+# Reactor order for the default build: this POM, then each child, depth first.
+# -N on each POM later keeps Maven from entering a child twice.
+odp_reactor_poms() {
+    local root="$1" pom base rel
+    odp_reactor_visit "$root/pom.xml" "$root"
+}
+
+odp_reactor_visit() {
+    local pom="$1" root="$2" base rel child
+    [ -f "$pom" ] || return 0
+    base=$(dirname "$pom")
+    rel=${base#"$root"/}
+    [ "$base" = "$root" ] && rel="."
+    case "/$rel/" in
+        */itests/*) return 0 ;;
+    esac
+    printf '%s\n' "$rel"
+    while IFS= read -r child; do
+        case "$child" in
+            itests|itests/*) continue ;;
+        esac
+        odp_reactor_visit "$base/$child/pom.xml" "$root"
+    done < <(pom_child_modules "$pom")
+}
+
+load_state() {
+    [ -n "${STATE_DIR:-}" ] || die "STATE_DIR is not set"
+    [ -f "$STATE_DIR/state.env" ] || die "SSH was not prepared for this combination"
+    # shellcheck disable=SC1090
+    . "$STATE_DIR/state.env"
+}
+
+ssh_opts() {
+    SSH_CMD=(
+        ssh
+        -i "$KEY_COPY"
+        -p "$SSH_PORT"
+        -o IdentitiesOnly=yes
+        -o BatchMode=yes
+        -o ConnectTimeout=20
+        -o ServerAliveInterval=30
+        -o ServerAliveCountMax=20
+        -o LogLevel=ERROR
+        -o "StrictHostKeyChecking=${SSH_STRICT}"
+        -o "UserKnownHostsFile=${KNOWN_HOSTS}"
+    )
+}
+
+remote_exec() {
+    load_state
+    ssh_opts
+    local cmd="$1"
+    "${SSH_CMD[@]}" "$SSH_TARGET" "bash -lc $(printf '%q' "$cmd")"
+}
+
+write_job_env() {
+    local dest="$1"
+    umask 077
+    cat > "$dest" << EOF
+export PROJECT='$PROJECT'
+export OS='$OS'
+export CLUSTER_IP='$CLUSTER_IP'
+export REPO_URL='$REPO_URL'
+export REPO_REF='$REPO_REF'
+export REMOTE_ROOT='$REMOTE_ROOT'
+export FORK_COUNT='$FORK_COUNT'
+export REQUIRED_JAVA_MAJOR='$REQUIRED_JAVA_MAJOR'
+export REQUIRED_MAVEN_VERSION='$REQUIRED_MAVEN_VERSION'
+if [ -f "\$REMOTE_ROOT/tools-env.sh" ]; then . "\$REMOTE_ROOT/tools-env.sh"; fi
+EOF
+}
+
+require_local_env() {
+    [ -n "${PROJECT:-}" ] || die "PROJECT is not set"
+    [ -n "${OS:-}" ] || die "OS is not set"
+    [ -n "${CLUSTER_IP:-}" ] || die "CLUSTER_IP is not set"
+    [ -n "${SSH_USER:-}" ] || die "SSH_USER is not set"
+    [ -n "${SSH_PORT:-}" ] || die "SSH_PORT is not set"
+    [ -n "${SSH_KEY:-}" ] || die "SSH_KEY is not set. Paste the PEM into SSH_PEM, or create Jenkins credential hive-cluster-ssh-key."
+    [ -n "${REPO_URL:-}" ] || die "REPO_URL is not set"
+    [ -n "${REPO_REF:-}" ] || die "REPO_REF is not set"
+    [ -n "${STATE_DIR:-}" ] || die "STATE_DIR is not set"
+    [ -n "${LOCAL_RESULTS:-}" ] || die "LOCAL_RESULTS is not set"
+    ip_ok "$CLUSTER_IP" || die "CLUSTER_IP '$CLUSTER_IP' is not one IPv4 address"
+    [[ "$SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]] || die "SSH_USER '$SSH_USER' has unsupported characters"
+    [[ "$SSH_PORT" =~ ^[0-9]+$ ]] || die "SSH_PORT '$SSH_PORT' is not a number"
+    case "$PROJECT" in
+        odp-upstream-hive|hive-upstream|pinot-odp|pinot-upstream|hbase-odp|hbase-upstream) ;;
+        *) die "Unknown PROJECT '$PROJECT'" ;;
+    esac
+}
+
+scp_to() {
+    load_state
+    scp \
+        -i "$KEY_COPY" \
+        -P "$SSH_PORT" \
+        -o IdentitiesOnly=yes \
+        -o BatchMode=yes \
+        -o ConnectTimeout=20 \
+        -o LogLevel=ERROR \
+        -o "StrictHostKeyChecking=${SSH_STRICT}" \
+        -o "UserKnownHostsFile=${KNOWN_HOSTS}" \
+        "$1" "${SSH_TARGET}:$2"
+}
+
+scp_from() {
+    load_state
+    scp \
+        -i "$KEY_COPY" \
+        -P "$SSH_PORT" \
+        -o IdentitiesOnly=yes \
+        -o BatchMode=yes \
+        -o ConnectTimeout=20 \
+        -o LogLevel=ERROR \
+        -o "StrictHostKeyChecking=${SSH_STRICT}" \
+        -o "UserKnownHostsFile=${KNOWN_HOSTS}" \
+        "${SSH_TARGET}:$1" "$2"
+}
+
+phase_connect() {
+    require_local_env
+    [ -s "$SSH_KEY" ] || die "The SSH private key file is empty. Paste the full PEM into SSH_PEM."
+    command -v ssh >/dev/null 2>&1 || die "ssh is not installed on the Jenkins executor"
+    command -v scp >/dev/null 2>&1 || die "scp is not installed on the Jenkins executor"
+    mkdir -p "$STATE_DIR" "$LOCAL_RESULTS"
+    umask 077
+    cp "$SSH_KEY" "$STATE_DIR/ssh-key"
+    chmod 600 "$STATE_DIR/ssh-key"
+    : > "$STATE_DIR/known_hosts"
+
+    local strict="accept-new" probe
+    probe=$(ssh -G -o StrictHostKeyChecking=accept-new localhost 2>&1 || true)
+    if printf '%s' "$probe" | grep -q 'Bad configuration option'; then
+        strict="no"
+        printf 'OpenSSH does not support accept-new; using StrictHostKeyChecking=no for this run\n'
+    fi
+
+    cat > "$STATE_DIR/state.env" << EOF
+KEY_COPY='$STATE_DIR/ssh-key'
+KNOWN_HOSTS='$STATE_DIR/known_hosts'
+SSH_STRICT='$strict'
+SSH_PORT='$SSH_PORT'
+SSH_TARGET='$SSH_USER@$CLUSTER_IP'
+EOF
+
+    load_state
+    ssh_opts
+    printf 'Connecting to %s port %s for %s / %s\n' "$SSH_TARGET" "$SSH_PORT" "$PROJECT" "$OS"
+    if ! "${SSH_CMD[@]}" "$SSH_TARGET" true; then
+        die "Cannot SSH to ${SSH_TARGET}:${SSH_PORT}. Check the IP, SSH_PEM, SSH_USER, and SSH_PORT."
+    fi
+
+    local remote_home safe_tag
+    remote_home=$("${SSH_CMD[@]}" "$SSH_TARGET" 'printf %s "$HOME"')
+    [ -n "$remote_home" ] || die "The remote account has no HOME directory"
+    safe_tag=$(printf '%s' "${BUILD_TAG:-manual}" | tr -c 'A-Za-z0-9_.-' '_')
+    REMOTE_ROOT="${remote_home}/hive-ci-jenkins/${safe_tag}/${PROJECT}-${OS}"
+    printf "REMOTE_ROOT='%s'\n" "$REMOTE_ROOT" >> "$STATE_DIR/state.env"
+
+    "${SSH_CMD[@]}" "$SSH_TARGET" "mkdir -p $(printf '%q' "$REMOTE_ROOT/results")"
+    scp_to "$0" "${REMOTE_ROOT}/hive-ci.sh"
+    write_job_env "$STATE_DIR/job.env"
+    scp_to "$STATE_DIR/job.env" "${REMOTE_ROOT}/job.env"
+    printf 'Remote work directory: %s\n' "$REMOTE_ROOT"
+}
+
+run_remote_phase() {
+    load_state
+    [ -n "${REMOTE_ROOT:-}" ] || die "REMOTE_ROOT was not recorded. The SSH connect stage did not finish."
+    remote_exec ". $(printf '%q' "$REMOTE_ROOT/job.env") && bash $(printf '%q' "$REMOTE_ROOT/hive-ci.sh") remote-$1"
+}
+
+phase_check_os() {
+    run_remote_phase check-os
+}
+
+phase_bootstrap_tools() {
+    run_remote_phase bootstrap-tools
+}
+
+phase_verify_tools() {
+    run_remote_phase verify-tools
+}
+
+phase_checkout() {
+    run_remote_phase checkout
+}
+
+phase_build() {
+    run_remote_phase build
+}
+
+phase_pack() {
+    run_remote_phase pack
+    load_state
+    mkdir -p "$LOCAL_RESULTS"
+    scp_from "${REMOTE_ROOT}/results.tgz" "$STATE_DIR/results.tgz"
+    tar -xzf "$STATE_DIR/results.tgz" -C "$LOCAL_RESULTS" --strip-components=1
+    printf 'Copied reports to %s\n' "$LOCAL_RESULTS"
+}
+
+phase_cleanup() {
+    if [ -f "${STATE_DIR:-}/state.env" ]; then
+        # shellcheck disable=SC1090
+        . "$STATE_DIR/state.env"
+        if [ -n "${REMOTE_ROOT:-}" ] && [ -n "${SSH_TARGET:-}" ]; then
+            ssh_opts || true
+            "${SSH_CMD[@]}" "$SSH_TARGET" "rm -rf $(printf '%q' "$REMOTE_ROOT")" || \
+                printf 'WARNING: could not remove %s on the target\n' "$REMOTE_ROOT"
+        fi
+    fi
+    if [ -n "${STATE_DIR:-}" ]; then
+        rm -f "$STATE_DIR/ssh-key" "$STATE_DIR/known_hosts" "$STATE_DIR/job.env" "$STATE_DIR/results.tgz"
+    fi
+}
+
+remote_check_os() {
+    : "${OS:?}" "${CLUSTER_IP:?}" "${REMOTE_ROOT:?}"
+    mkdir -p "$REMOTE_ROOT/results"
+    os_matches /etc/os-release "$OS" | tee "$REMOTE_ROOT/results/os-check.txt"
+}
+
+abs_bin() {
+    local bin resolved
+    bin=$(command -v "$1") || return 1
+    resolved=$(readlink -f "$bin" 2>/dev/null || true)
+    if [ -n "$resolved" ]; then
+        printf '%s\n' "$resolved"
+    else
+        printf '%s\n' "$bin"
+    fi
+}
+
+file_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
+try_package_git() {
+    command -v sudo >/dev/null 2>&1 || return 1
+    sudo -n true >/dev/null 2>&1 || return 1
+    if command -v dnf >/dev/null 2>&1; then
+        sudo -n dnf install -y git
+    elif command -v yum >/dev/null 2>&1; then
+        sudo -n yum install -y git
+    elif command -v apt-get >/dev/null 2>&1; then
+        sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update
+        sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y git
+    else
+        return 1
+    fi
+}
+
+install_user_git() {
+    local tools="$1" arch archive actual dest
+    arch=$(uname -m)
+    [ "$arch" = "x86_64" ] || die "No user-level Git build for $arch. Install git with the OS package manager."
+    archive="$tools/git-binaries.tar.gz"
+    dest="$tools/git-bin"
+    curl -fsSL --retry 3 -o "$archive" \
+        "https://github.com/darkvertex/static-git/releases/download/2.56.0/git-binaries.linux-64bit.tar.gz" \
+        || die "Could not download Git. Allow outbound HTTPS to github.com or install git with the OS package manager."
+    actual=$(file_sha256 "$archive")
+    [ "$actual" = "aa81cc80b721cf288eecd74032b34433a00fd3702c9731e19f2896d49db818b4" ] \
+        || die "Git archive checksum mismatch; refusing to install"
+    mkdir -p "$dest"
+    tar -xzf "$archive" -C "$dest" git
+    rm -f "$archive"
+    chmod 755 "$dest/git"
+    "$dest/git" --version >/dev/null || die "Downloaded Git did not run"
+    export PATH="$dest:$PATH"
+    hash -r
+}
+
+java_major_of() {
+    local v m
+    v=$("$1" -version 2>&1 | awk -F '"' '/version/ {print $2; exit}')
+    m="${v%%.*}"
+    if [ "$m" = "1" ]; then
+        m=$(printf '%s' "$v" | cut -d. -f2)
+    fi
+    printf '%s' "$m"
+}
+
+# Components run at the same time on the same host and need different Java and
+# Maven. Each run keeps its own PATH file under its own REMOTE_ROOT, so one
+# component can never change the Java another component is using. Installed
+# JDKs and Maven under ~/hive-ci-tools are shared and are reused, never
+# deleted, and a lock keeps two runs from downloading the same one together.
+remote_bootstrap_tools() {
+    : "${REQUIRED_JAVA_MAJOR:?}" "${REQUIRED_MAVEN_VERSION:?}"
+    local tools="$HOME/hive-ci-tools"
+    local env_file="${REMOTE_ROOT:-$tools}/tools-env.sh"
+    local java_home="" maven_bin="" git_bin=""
+    mkdir -p "$tools"
+    exec 9>"$tools/.bootstrap.lock"
+    if command -v flock >/dev/null 2>&1; then
+        flock 9
+    fi
+
+    command -v curl >/dev/null 2>&1 || die "curl is required on the target to download Java, Maven, and Git"
+    command -v tar >/dev/null 2>&1 || die "tar is required on the target"
+
+    local java_version="" java_major=""
+    if command -v java >/dev/null 2>&1; then
+        java_version=$(java -version 2>&1 | awk -F '"' '/version/ {print $2; exit}')
+        java_major="${java_version%%.*}"
+        [ "$java_major" = "1" ] && java_major=$(printf '%s' "$java_version" | cut -d. -f2)
+    fi
+
+    if [ "$java_major" = "$REQUIRED_JAVA_MAJOR" ]; then
+        printf 'Java %s already on PATH; not installing.\n' "$java_version"
+        java_home=$(dirname "$(dirname "$(abs_bin java)")")
+    else
+        printf 'Java %s is required; found "%s". Installing a user-level JDK under %s\n' \
+            "$REQUIRED_JAVA_MAJOR" "${java_version:-none}" "$tools"
+        local arch jdk_arch
+        arch=$(uname -m)
+        case "$arch" in
+            x86_64) jdk_arch=x64 ;;
+            aarch64) jdk_arch=aarch64 ;;
+            *) die "No JDK mapping for architecture $arch" ;;
+        esac
+        local jdk_archive="$tools/jdk-${REQUIRED_JAVA_MAJOR}.tar.gz"
+        java_home="$tools/jdk-${REQUIRED_JAVA_MAJOR}"
+        if [ -x "$java_home/bin/javac" ] && [ "$(java_major_of "$java_home/bin/java")" = "$REQUIRED_JAVA_MAJOR" ]; then
+            printf 'Reusing JDK %s already installed at %s\n' "$REQUIRED_JAVA_MAJOR" "$java_home"
+        else
+        curl -fsSL --retry 3 -o "$jdk_archive" \
+            "https://api.adoptium.net/v3/binary/latest/${REQUIRED_JAVA_MAJOR}/ga/linux/${jdk_arch}/jdk/hotspot/normal/eclipse" \
+            || die "Could not download Temurin JDK ${REQUIRED_JAVA_MAJOR} from api.adoptium.net. Allow outbound HTTPS or install Java ${REQUIRED_JAVA_MAJOR} system-wide."
+        rm -rf "$java_home" && mkdir -p "$java_home"
+        tar -xzf "$jdk_archive" -C "$java_home" --strip-components=1
+        rm -f "$jdk_archive"
+        fi
+        export JAVA_HOME="$java_home"
+        export PATH="$java_home/bin:$PATH"
+        hash -r
+        "$java_home/bin/java" -version
+    fi
+
+    local mvn_version=""
+    if command -v mvn >/dev/null 2>&1; then
+        mvn_version=$(mvn -version 2>/dev/null | awk '/Apache Maven/ {print $3; exit}')
+    fi
+    if [ "$mvn_version" = "$REQUIRED_MAVEN_VERSION" ]; then
+        printf 'Maven %s already on PATH; not installing.\n' "$mvn_version"
+        maven_bin=$(dirname "$(abs_bin mvn)")
+    else
+        printf 'Maven %s is required; found "%s". Installing under %s\n' \
+            "$REQUIRED_MAVEN_VERSION" "${mvn_version:-none}" "$tools"
+        if [ -x "$tools/apache-maven-${REQUIRED_MAVEN_VERSION}/bin/mvn" ]; then
+            printf 'Reusing Maven %s already installed under %s\n' "$REQUIRED_MAVEN_VERSION" "$tools"
+            maven_bin="$tools/apache-maven-${REQUIRED_MAVEN_VERSION}/bin"
+            export PATH="$maven_bin:$PATH"
+            hash -r
+        else
+        local base="https://archive.apache.org/dist/maven/maven-3/${REQUIRED_MAVEN_VERSION}/binaries"
+        local name="apache-maven-${REQUIRED_MAVEN_VERSION}-bin.tar.gz"
+        curl -fsSL --retry 3 -o "$tools/$name" "$base/$name" \
+            || die "Could not download Maven ${REQUIRED_MAVEN_VERSION} from archive.apache.org"
+        curl -fsSL --retry 3 -o "$tools/$name.sha512" "$base/$name.sha512" \
+            || die "Could not download the Maven SHA-512 checksum"
+        local expected actual
+        expected=$(awk '{print $1; exit}' "$tools/$name.sha512")
+        if command -v sha512sum >/dev/null 2>&1; then
+            actual=$(sha512sum "$tools/$name" | awk '{print $1}')
+        else
+            actual=$(shasum -a 512 "$tools/$name" | awk '{print $1}')
+        fi
+        [ -n "$expected" ] && [ "$expected" = "$actual" ] || die "Maven archive checksum mismatch; refusing to install"
+        rm -rf "$tools/apache-maven-${REQUIRED_MAVEN_VERSION}"
+        tar -xzf "$tools/$name" -C "$tools"
+        rm -f "$tools/$name" "$tools/$name.sha512"
+        maven_bin="$tools/apache-maven-${REQUIRED_MAVEN_VERSION}/bin"
+        export PATH="$maven_bin:$PATH"
+        hash -r
+        mvn -version | head -n 1
+        fi
+    fi
+
+    if command -v git >/dev/null 2>&1; then
+        printf 'Git already on PATH: %s\n' "$(git --version)"
+    else
+        printf 'Git is not installed. Trying the OS package, then a user-level Git under %s\n' "$tools"
+        if ! try_package_git; then
+            install_user_git "$tools"
+        fi
+        hash -r
+        command -v git >/dev/null 2>&1 || die "git is still not on PATH"
+        git --version
+    fi
+    git_bin=$(dirname "$(abs_bin git)")
+
+    if command -v flock >/dev/null 2>&1; then
+        flock -u 9
+    fi
+    exec 9>&-
+
+    umask 077
+    {
+        printf 'export JAVA_HOME=%q\n' "$java_home"
+        printf 'export PATH=%q:%q:%q:"$PATH"\n' "$java_home/bin" "$maven_bin" "$git_bin"
+    } > "$env_file"
+    # shellcheck disable=SC1090
+    . "$env_file"
+    hash -r
+    printf 'Tool bootstrap finished. Environment file: %s\n' "$env_file"
+}
+
+remote_verify_tools() {
+    : "${REMOTE_ROOT:?}" "${REQUIRED_JAVA_MAJOR:?}" "${REQUIRED_MAVEN_VERSION:?}"
+    mkdir -p "$REMOTE_ROOT/results"
+    local out="$REMOTE_ROOT/results/environment.properties"
+    {
+        printf 'hostname=%s\n' "$(hostname)"
+        printf 'cluster_ip=%s\n' "$CLUSTER_IP"
+        printf 'os=%s\n' "$OS"
+        printf 'project=%s\n' "$PROJECT"
+    } > "$out"
+
+    command -v java >/dev/null 2>&1 || die "java is not on PATH for ${USER:-the SSH user}. Install JDK ${REQUIRED_JAVA_MAJOR}."
+    java -version
+    local java_version major
+    java_version=$(java -version 2>&1 | awk -F '"' '/version/ {print $2; exit}')
+    major="${java_version%%.*}"
+    [ "$major" = "1" ] && major=$(printf '%s' "$java_version" | cut -d. -f2)
+    printf 'java_version=%s\n' "$java_version" >> "$out"
+    [ "$major" = "$REQUIRED_JAVA_MAJOR" ] || die "Java ${REQUIRED_JAVA_MAJOR} is required. Found ${java_version}."
+
+    command -v mvn >/dev/null 2>&1 || die "mvn is not on PATH. Install Maven ${REQUIRED_MAVEN_VERSION}."
+    mvn -version
+    local maven_version maven_java maven_java_major
+    maven_version=$(mvn -version | awk '/Apache Maven/ {print $3; exit}')
+    maven_java=$(mvn -version | awk -F ': ' '/^Java version/ {split($2, a, ","); print a[1]; exit}')
+    maven_java_major="${maven_java%%.*}"
+    # Java 8 reports itself as 1.8.0_x.
+    [ "$maven_java_major" = "1" ] && maven_java_major=$(printf '%s' "$maven_java" | cut -d. -f2)
+    printf 'maven_version=%s\n' "$maven_version" >> "$out"
+    printf 'maven_java=%s\n' "$maven_java" >> "$out"
+    [ "$maven_version" = "$REQUIRED_MAVEN_VERSION" ] || die "Maven ${REQUIRED_MAVEN_VERSION} is required. Found ${maven_version}."
+    [ "$maven_java_major" = "$REQUIRED_JAVA_MAJOR" ] || die "Maven is running on Java ${maven_java}, not ${REQUIRED_JAVA_MAJOR}."
+
+    command -v git >/dev/null 2>&1 || die "git is not installed on the target"
+    git --version
+    command -v tar >/dev/null 2>&1 || die "tar is not installed on the target"
+    printf 'git_version=%s\n' "$(git --version | awk '{print $3}')" >> "$out"
+    printf 'Tools accepted: Java %s, Maven %s\n' "$java_version" "$maven_version"
+}
+
+remote_checkout() {
+    : "${REMOTE_ROOT:?}" "${REPO_URL:?}" "${REPO_REF:?}"
+    mkdir -p "$REMOTE_ROOT/results"
+    rm -rf "$REMOTE_ROOT/source"
+    local attempt
+    for attempt in 1 2; do
+        if git clone --single-branch --depth 1 --branch "$REPO_REF" "$REPO_URL" "$REMOTE_ROOT/source"; then
+            break
+        fi
+        [ "$attempt" = "2" ] && die "git clone of ${REPO_URL} ref ${REPO_REF} failed"
+        printf 'git clone failed, retrying once\n'
+        rm -rf "$REMOTE_ROOT/source"
+        sleep 5
+    done
+    local sha
+    sha=$(git -C "$REMOTE_ROOT/source" rev-parse HEAD)
+    {
+        printf 'repository=%s\n' "$REPO_URL"
+        printf 'ref=%s\n' "$REPO_REF"
+        printf 'commit=%s\n' "$sha"
+    } > "$REMOTE_ROOT/results/source.properties"
+    printf 'Checked out %s at %s\n' "$REPO_REF" "$sha"
+    if [ "${PROJECT:-}" = "odp-upstream-hive" ]; then
+        patch_odp_assert_not_null "$REMOTE_ROOT/source/itests/hcatalog-unit/src/test/java/org/apache/hive/hcatalog/listener/TestDbNotificationListener.java"
+        patch_odp_qtest_guice "$REMOTE_ROOT/source/itests/qtest/pom.xml"
+        patch_odp_junit_platform "$REMOTE_ROOT/source/pom.xml"
+        patch_odp_metastore_surefire "$REMOTE_ROOT/source"
+    fi
+}
+
+write_odp_settings() {
+    local dest="$1"
+    cat > "$dest" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+  <profiles>
+    <profile>
+      <id>odp-staging</id>
+      <repositories>
+        <repository>
+          <id>odp-staging-central</id>
+          <url>https://repo1.acceldata.dev/repository/odp-staging-central/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled><updatePolicy>always</updatePolicy></snapshots>
+        </repository>
+        <repository>
+          <id>odp-staging-release</id>
+          <url>https://repo1.acceldata.dev/repository/odp-staging-release/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+      </repositories>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>odp-staging-central</id>
+          <url>https://repo1.acceldata.dev/repository/odp-staging-central/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled><updatePolicy>always</updatePolicy></snapshots>
+        </pluginRepository>
+        <pluginRepository>
+          <id>odp-staging-release</id>
+          <url>https://repo1.acceldata.dev/repository/odp-staging-release/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </pluginRepository>
+      </pluginRepositories>
+    </profile>
+  </profiles>
+  <activeProfiles>
+    <activeProfile>odp-staging</activeProfile>
+  </activeProfiles>
+</settings>
+EOF
+}
+
+# A 429 or a half-written download leaves *.lastUpdated markers, and sometimes
+# an HTML error page saved as a POM. Maven then reports the artifact as
+# present but unavailable and will not use a good copy until those files go.
+purge_repo_failures() {
+    local repo="$HOME/.m2/hive-ci/$PROJECT"
+    local list pom
+    [ -d "$repo" ] || return 0
+    find "$repo" -type f \( -name '*.lastUpdated' -o -name '*.part' \) -delete
+    list=$(mktemp)
+    find "$repo" -type f -name '*.pom' -print0 > "$list"
+    while IFS= read -r -d '' pom; do
+        if [ -f "$pom" ] && ! head -c 400 "$pom" | grep -q '<project'; then
+            rm -rf "$(dirname "$pom")"
+        fi
+    done < "$list"
+    rm -f "$list"
+    rm -rf "$repo/com/google/inject/guice/4.1.0.3.3.6.6-SNAPSHOT"
+    rm -rf "$repo/com/google/inject/extensions/guice-multibindings/4.1.0.3.3.6.6-SNAPSHOT"
+    rm -rf "$repo/com/google/inject/extensions/guice-servlet/4.1.0.3.3.6.6-SNAPSHOT"
+}
+
+# Runs one Maven invocation. The subshell records Maven's status before the
+# pipe, because pipefail is off so the grep filter cannot hide a real failure.
+run_logged_maven() {
+    local log="$1" mode="$2"
+    shift 2
+    printf 'mvn'
+    printf ' %q' "$@"
+    printf '\n'
+    printf '%s\n' "mvn $*" >> "$REMOTE_ROOT/results/maven-command.txt"
+    set +e
+    set +o pipefail
+    (
+        cd "$REMOTE_ROOT/source"
+        mvn "$@"
+        printf '%s\n' "$?" > "$REMOTE_ROOT/results/maven-exit-code"
+    ) 2>&1 | {
+        if [ "$mode" = append ]; then
+            tee -a "$log"
+        else
+            tee "$log"
+        fi
+    } | grep --line-buffered -E '^\[INFO\] (Building |BUILD |Reactor Summary|Total time)|^\[INFO\] .* (SUCCESS|FAILURE|SKIPPED) \[|Tests run:|^\[ERROR\]' || true
+    set -e
+    set -o pipefail
+    if [ ! -s "$REMOTE_ROOT/results/maven-exit-code" ]; then
+        printf '98\n' > "$REMOTE_ROOT/results/maven-exit-code"
+    fi
+}
+
+# Maven Central answers 429 when -U rechecks every artifact. Drop clean on a
+# retry and resume at the module named in the log, so a 4 hour install is not
+# thrown away. Non-429 failures are not retried. mvn_rc is the caller's variable.
+run_maven_phase() {
+    local log="$1" mode="$2"
+    shift 2
+    local -a args=("$@")
+    local attempt before rf arg skip_next
+    local -a waits=(0 60 180 300)
+    local -a next=()
+    for attempt in 1 2 3 4; do
+        purge_repo_failures
+        if [ "$attempt" -gt 1 ]; then
+            printf 'Maven hit HTTP 429. Retry %s of 4 after %s seconds.\n' "$attempt" "${waits[attempt-1]}"
+            sleep "${waits[attempt-1]}"
+            mode=append
+        fi
+        before=0
+        if [ "$mode" = append ] && [ -f "$log" ]; then
+            before=$(wc -c < "$log" | tr -d ' ')
+        fi
+        run_logged_maven "$log" "$mode" "${args[@]}"
+        mvn_rc=$(cat "$REMOTE_ROOT/results/maven-exit-code")
+        if [ "$mvn_rc" = "0" ]; then
+            return 0
+        fi
+        if [ "$attempt" -eq 4 ] || ! tail -c +$((before + 1)) "$log" | grep -Eq '429|Too Many Requests'; then
+            return 0
+        fi
+        next=()
+        skip_next=0
+        for arg in "${args[@]}"; do
+            if [ "$skip_next" = 1 ]; then
+                skip_next=0
+                continue
+            fi
+            if [ "$arg" = "clean" ] || [ "$arg" = "-rf" ]; then
+                [ "$arg" = "-rf" ] && skip_next=1
+                continue
+            fi
+            next+=("$arg")
+        done
+        rf=$(grep -oE -- '-rf :[^[:space:]]+' "$log" | tail -n 1 || true)
+        if [ -n "$rf" ]; then
+            next+=("-rf" "${rf#-rf }")
+            printf 'Resuming at %s\n' "${rf#-rf }"
+        fi
+        args=("${next[@]}")
+    done
+}
+
+# Pinot's build script is ./mvnw -T 4 with tests on and -fn, heap -Xms512m -Xmx6g.
+# Java and Maven are taken from the checked-out pom (jdk.version, maven.version),
+# so the branch typed in GIT_BRANCH supplies its own toolchain. ODP Pinot still
+# resolves unpublished *.3.3.6.6-SNAPSHOT artifacts as the 3.3.6.6-1011 release.
+pinot_build() {
+    local pom="$REMOTE_ROOT/source/pom.xml"
+    local jdk mvn settings log
+    jdk=$(awk -F'[<>]' '/<jdk.version>/ { gsub(/[ \t\r]/, "", $3); print $3; exit }' "$pom")
+    mvn=$(awk -F'[<>]' '/<maven.version>/ { gsub(/[ \t\r]/, "", $3); print $3; exit }' "$pom")
+    [ -n "$jdk" ] || jdk="${REQUIRED_JAVA_MAJOR:-17}"
+    [ -n "$mvn" ] || mvn="${REQUIRED_MAVEN_VERSION:-3.9.12}"
+    printf 'Pinot branch %s requests Java %s and Maven %s.\n' "${REPO_REF:-unknown}" "$jdk" "$mvn"
+    REQUIRED_JAVA_MAJOR=$jdk
+    REQUIRED_MAVEN_VERSION=$mvn
+    export REQUIRED_JAVA_MAJOR REQUIRED_MAVEN_VERSION
+    remote_bootstrap_tools
+    remote_verify_tools
+    log="$REMOTE_ROOT/results/maven-build.log"
+    mkdir -p "$REMOTE_ROOT/results" "$HOME/.m2/hive-ci/$PROJECT"
+    local -a args=(
+        -T 4 -B -ntp -fn
+        "-Dmaven.repo.local=$HOME/.m2/hive-ci/$PROJECT"
+        -Dmaven.buildNumber.skip=true
+        -DskipTests=false
+        -Dmaven.test.skip=false
+        -Dmaven.test.failure.ignore=true
+        -DSKIP_INTEGRATION_TESTS=false
+        clean install
+    )
+    if [ "$PROJECT" = "pinot-odp" ]; then
+        settings="$REMOTE_ROOT/odp-settings.xml"
+        write_odp_settings "$settings"
+        args=(--settings="$settings" -Dodp.release.version=3.3.6.6-1011 "${args[@]}")
+        printf 'ODP Pinot: one Maven pass, tests on, odp.release.version=3.3.6.6-1011. A test failure does not skip later modules.\n'
+    else
+        printf 'Apache Pinot: one Maven pass, tests on. A test failure does not skip later modules.\n'
+    fi
+    : > "$REMOTE_ROOT/results/maven-command.txt"
+    export MAVEN_OPTS="-Xms512m -Xmx6g"
+    printf 'MAVEN_OPTS=%s\n' "$MAVEN_OPTS"
+    run_maven_phase "$log" truncate "${args[@]}"
+    printf 'Maven exit code: %s\n' "$mvn_rc"
+    if [ "$mvn_rc" != "0" ]; then
+        exit "$mvn_rc"
+    fi
+}
+
+# HBase: package without tests, then run the chosen profile (runSmallTests,
+# runDevTests or runAllTests). The remote ~/.m2/settings.xml is never replaced:
+# it carries the Maven mirror that the manual HBase build needed, so no
+# --settings and no private local repository are passed. ODP HBase asks for
+# zookeeper 3.8.4.${odp.release.version}, an unpublished snapshot, so only the
+# ODP build overrides -Dzookeeper.version. A test failure does not skip later
+# modules; the Jenkins result still fails from the Surefire reports.
+hbase_build() {
+    local log="$REMOTE_ROOT/results/maven-build.log"
+    local profile="${TEST_PROFILE:-runSmallTests}"
+    local zk="${ODP_ZOOKEEPER_VERSION:-3.8.4}"
+    case "$profile" in
+        runSmallTests|runDevTests|runAllTests) ;;
+        *) die "TEST_PROFILE '$profile' must be runSmallTests, runDevTests, or runAllTests" ;;
+    esac
+    [[ "$zk" =~ ^[0-9]+(\.[0-9]+)+$ ]] || die "ODP_ZOOKEEPER_VERSION '$zk' must look like 3.8.4"
+    mkdir -p "$REMOTE_ROOT/results"
+    local -a common=(-B -V -ntp -Dfile.encoding=UTF-8)
+    if [ "$PROJECT" = "hbase-odp" ]; then
+        common+=("-Dzookeeper.version=$zk")
+        printf 'ODP HBase: zookeeper.version=%s, profile %s, Maven settings.xml left as is.\n' "$zk" "$profile"
+    else
+        printf 'Apache HBase: profile %s, Maven settings.xml left as is.\n' "$profile"
+    fi
+    if [ -f "$HOME/.m2/settings.xml" ]; then
+        printf 'Existing ~/.m2/settings.xml found and preserved.\n'
+    else
+        printf 'No ~/.m2/settings.xml on this host.\n'
+    fi
+    : > "$REMOTE_ROOT/results/maven-command.txt"
+    export MAVEN_OPTS="${MAVEN_OPTS:--Xmx2g}"
+    printf 'MAVEN_OPTS=%s\n' "$MAVEN_OPTS"
+    printf 'Phase 1: package every module without running tests.\n'
+    run_maven_phase "$log" truncate "${common[@]}" -DskipTests package
+    printf 'Maven package exit code: %s\n' "$mvn_rc"
+    if [ "$mvn_rc" != "0" ]; then
+        printf 'Maven exit code: %s\n' "$mvn_rc"
+        exit "$mvn_rc"
+    fi
+    printf 'Phase 2: run tests with profile %s.\n' "$profile"
+    run_maven_phase "$log" append "${common[@]}" \
+        -DskipTests=false \
+        -Dmaven.test.failure.ignore=true \
+        --fail-at-end \
+        -P "$profile" \
+        test
+    printf 'Maven exit code: %s\n' "$mvn_rc"
+    if [ "$mvn_rc" != "0" ]; then
+        exit "$mvn_rc"
+    fi
+}
+
+remote_build() {
+    : "${REMOTE_ROOT:?}" "${FORK_COUNT:?}" "${PROJECT:?}"
+    [ -f "$REMOTE_ROOT/source/pom.xml" ] || die "Source was not checked out"
+    if [ "$PROJECT" = "hbase-odp" ] || [ "$PROJECT" = "hbase-upstream" ]; then
+        hbase_build
+        return
+    fi
+    if [ "$PROJECT" = "pinot-odp" ] || [ "$PROJECT" = "pinot-upstream" ]; then
+        pinot_build
+        return
+    fi
+    mkdir -p "$REMOTE_ROOT/results" "$HOME/.m2/hive-ci/$PROJECT"
+    local log="$REMOTE_ROOT/results/maven-build.log"
+    local mvn_rc
+    # Do not pass -U. The external pins are releases, and Hive's own modules
+    # come from the reactor. -U rechecks Maven Central for every artifact and
+    # builds #9 and #10 died with HTTP 429 before any test ran.
+    # Hive 4.1.0 does not bind surefire forkCount, so -DforkCount is unused.
+    # The Maven heap stays at 2g because the test JVM already asks for 2g
+    # and a 4g Maven heap next to it was killed (exit 137).
+    local -a common=(
+        -B -V -ntp
+        "-Dmaven.repo.local=$HOME/.m2/hive-ci/$PROJECT"
+        -Dtest.groups=
+        "-DforkCount=$FORK_COUNT"
+        "-Dtest.forkcount=$FORK_COUNT"
+        "-Dsurefire.excludesFile=$REMOTE_ROOT/surefire-excludes.txt"
+    )
+    # MySQL, MariaDB, Postgres, Oracle, and MSSQL schema tests start Docker.
+    # The test host has no docker binary. surefire.excludesFile adds these
+    # patterns on top of the POM excludes.
+    cat > "$REMOTE_ROOT/surefire-excludes.txt" << 'EOF'
+**/dbinstall/**/*.java
+**/TestSchemaToolForMetastore.java
+EOF
+    if [ "$PROJECT" = "odp-upstream-hive" ]; then
+        # ODP-main requests *.3.3.6.6-SNAPSHOT. Those snapshots are not in
+        # the Acceldata repositories. 3.3.6.6-1011 is the published release
+        # of that line. Do not override odp.release.version: Hive's own
+        # storage-api and standalone-metastore versions must stay on the
+        # reactor SNAPSHOT. -Pitests is not passed: it would add 20 itests
+        # modules (hive-unit, qtest*, hcatalog-unit, ...) and make the ODP
+        # reactor 75 modules instead of the 55 that Apache Hive 4.1.0 builds
+        # by default. Benchmark comparisons need the same 55-module set.
+        local odp_build="${ODP_RELEASE_BUILD:-3.3.6.6-1011}"
+        local settings="$REMOTE_ROOT/odp-settings.xml"
+        write_odp_settings "$settings"
+        common+=(
+            "--settings=$settings"
+            "-Dhadoop.version=3.3.6.${odp_build}"
+            "-Dzookeeper.version=3.8.4.${odp_build}"
+            "-Dtez.version=0.10.4.${odp_build}"
+            "-Dhbase.version=2.6.2.${odp_build}"
+            "-Dkafka.version=3.7.2.${odp_build}"
+            "-Dkudu.version=1.17.0.${odp_build}"
+            "-Ddruid.version=29.0.1.${odp_build}"
+            -Ddruid.guice.version=4.1.0
+        )
+        # qtest-druid sets druid.guice.version to 4.1.0.${odp.release.version}.
+        # That is not a Guice release. Upstream Hive 4.1.0 uses Guice 4.1.0.
+        printf 'ODP Hive: default 55 modules, itests off. External deps pinned to %s.\n' "$odp_build"
+    fi
+    : > "$REMOTE_ROOT/results/maven-command.txt"
+    export MAVEN_OPTS="${MAVEN_OPTS:--Xmx2g}"
+    printf 'MAVEN_OPTS=%s\n' "$MAVEN_OPTS"
+    if [ "$PROJECT" = "odp-upstream-hive" ]; then
+        # Install every module first. A Surefire crash fails that module
+        # before Maven packages it, and --fail-at-end then skips every
+        # dependent, including Query Language, which is where build 6
+        # recorded almost all of its 99,062 tests. After the jars are
+        # installed, each module is tested with -N. One crash cannot
+        # skip the remaining modules.
+        local pom rel n total failed
+        printf 'Installing all reactor modules without running tests.\n'
+        run_maven_phase "$log" truncate "${common[@]}" -DskipTests clean install
+        printf 'Maven install exit code: %s\n' "$mvn_rc"
+        if [ "$mvn_rc" != "0" ]; then
+            printf 'Maven exit code: %s\n' "$mvn_rc"
+            exit "$mvn_rc"
+        fi
+        mapfile -t odp_poms < <(odp_reactor_poms "$REMOTE_ROOT/source")
+        total=${#odp_poms[@]}
+        printf 'Running tests in %s modules. Build 6 took about 6 hours to record 99k tests. One module cannot skip the rest.\n' "$total"
+        n=0
+        failed=0
+        for rel in "${odp_poms[@]}"; do
+            n=$((n + 1))
+            if [ "$rel" = "." ]; then
+                pom=pom.xml
+            else
+                pom="$rel/pom.xml"
+            fi
+            printf 'ODP module tests [%s/%s] %s\n' "$n" "$total" "$pom"
+            run_maven_phase "$log" append "${common[@]}" -N -f "$pom" \
+                -DskipTests=false \
+                -Dmaven.test.skip=false \
+                -Dmaven.test.failure.ignore=true \
+                test
+            if [ "$mvn_rc" != "0" ]; then
+                failed=$((failed + 1))
+                printf 'ODP module %s Maven exit %s. Continuing with the next module.\n' "$pom" "$mvn_rc"
+            fi
+        done
+        printf 'ODP modules tested: %s. Modules whose Surefire crashed: %s.\n' "$total" "$failed"
+        mvn_rc=0
+    else
+        printf 'Phase 1: install every module, including test classes, without running tests.\n'
+        run_maven_phase "$log" truncate "${common[@]}" -DskipTests clean install
+        printf 'Maven phase 1 exit code: %s\n' "$mvn_rc"
+        if [ "$mvn_rc" != "0" ]; then
+            printf 'Maven exit code: %s\n' "$mvn_rc"
+            exit "$mvn_rc"
+        fi
+        # ql tests open hive-exec from the local repo while the ql module is
+        # still in its test phase, which is before that module is installed.
+        # Phase 1 puts the jars there. Phase 2 must not clean them away.
+        printf 'Phase 2: run tests against the jars installed in phase 1.\n'
+        run_maven_phase "$log" append "${common[@]}" \
+            -DskipTests=false \
+            -Dmaven.test.skip=false \
+            -Dmaven.test.failure.ignore=true \
+            --fail-at-end \
+            install
+    fi
+    printf 'Maven exit code: %s\n' "$mvn_rc"
+    if [ "$mvn_rc" != "0" ]; then
+        exit "$mvn_rc"
+    fi
+}
+
+remote_pack() {
+    : "${REMOTE_ROOT:?}"
+    mkdir -p "$REMOTE_ROOT/results/surefire-reports" "$REMOTE_ROOT/results/failsafe-reports"
+    if [ -d "$REMOTE_ROOT/source" ]; then
+        (
+            cd "$REMOTE_ROOT/source"
+            find . -type f -name 'TEST-*.xml' \( -path '*/surefire-reports/*' -o -path '*/failsafe-reports/*' \) | while IFS= read -r file; do
+                case "$file" in
+                    */surefire-reports/*)
+                        dest="$REMOTE_ROOT/results/surefire-reports/${file#./}"
+                        ;;
+                    *)
+                        dest="$REMOTE_ROOT/results/failsafe-reports/${file#./}"
+                        ;;
+                esac
+                mkdir -p "$(dirname "$dest")"
+                cp "$file" "$dest"
+            done
+        )
+    fi
+    tar -C "$REMOTE_ROOT" -czf "$REMOTE_ROOT/results.tgz" results
+    printf 'Packed %s\n' "$REMOTE_ROOT/results.tgz"
+}
+
+case "$PHASE" in
+    self-test) self_test ;;
+    connect) phase_connect ;;
+    check-os) phase_check_os ;;
+    bootstrap-tools) phase_bootstrap_tools ;;
+    verify-tools) phase_verify_tools ;;
+    checkout) phase_checkout ;;
+    build) phase_build ;;
+    pack) phase_pack ;;
+    cleanup) phase_cleanup ;;
+    remote-check-os) remote_check_os ;;
+    remote-bootstrap-tools) remote_bootstrap_tools ;;
+    remote-verify-tools) remote_verify_tools ;;
+    remote-checkout) remote_checkout ;;
+    remote-build) remote_build ;;
+    remote-pack) remote_pack ;;
+    *)
+        printf 'Usage: %s <connect|check-os|verify-tools|checkout|build|pack|cleanup|self-test>\n' "$0" >&2
+        exit 64
+        ;;
+esac

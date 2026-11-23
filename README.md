@@ -1,2 +1,155 @@
 # odp_hiveupstream
-Hive upstream and ODP multi-OS Jenkins CI
+
+Multi-OS Jenkins CI for Acceldata ODP and Apache upstream builds of **Hive**, **Pinot**, and **HBase**.
+
+One Jenkins job (`Unit_test_Pipeline`) takes a component, a Git branch, an operating system, and the IP of the machine to test on. It connects to that machine over SSH, installs the Java and Maven that the component needs, checks out the branch, builds it, runs the tests, and publishes JUnit and Allure reports.
+
+Job page: <http://95.216.35.136:8080/job/Unit_test_Pipeline/>
+
+## Components
+
+Each component has its own checkbox. Check one or more, and each gets the Java and Maven it needs. There are no Java or Maven fields on the form.
+
+| Checkbox | Repository | Default branch | Java | Maven |
+|---|---|---|---|---|
+| `ODP_UPSTREAM_HIVE` | `https://github.com/acceldata-io/hive.git` | `ODP-main` | 17 | 3.9.16 |
+| `HIVE_UPSTREAM` | `https://github.com/apache/hive.git` | `rel/release-4.1.0` | 17 | 3.9.16 |
+| `PINOT_ODP` | `https://github.com/acceldata-io/pinot.git` | `ODP-main` | 17 | 3.9.12 |
+| `PINOT_UPSTREAM` | `https://github.com/apache/pinot.git` | `master` | 25 | 3.10.0 |
+| `HBASE_ODP` | `https://github.com/acceldata-io/hbase.git` | `ODP-main` | 8 | 3.9.6 |
+| `HBASE_UPSTREAM` | `https://github.com/apache/hbase.git` | `branch-2.6` | 8 | 3.9.6 |
+
+For the Pinot components the Java and Maven versions are read from `jdk.version` and `maven.version` in the `pom.xml` of the branch that is checked out, so a different branch brings its own toolchain.
+
+If the Java or Maven version is not already on the target, the pipeline downloads it into `~/hive-ci-tools` for the SSH user. Java comes from Eclipse Temurin (`api.adoptium.net`). Maven comes from `archive.apache.org` and its SHA-512 checksum is verified. Git is installed with the OS package manager (`dnf`, `yum`, or `apt-get`, through `sudo -n`) or, if that is not possible, from a checksum-verified source archive, and only when it is missing. The target needs outbound HTTPS. Downloaded JDKs and Maven are reused by later builds and never deleted, and a lock stops two builds from downloading the same one at the same time.
+
+## Build parameters
+
+| Parameter | Meaning |
+|---|---|
+| `ODP_UPSTREAM_HIVE`, `HIVE_UPSTREAM`, `PINOT_ODP`, `PINOT_UPSTREAM`, `HBASE_ODP`, `HBASE_UPSTREAM` | Components to build and test |
+| `GIT_BRANCH` | Branch to check out for every checked component. Empty uses the default branch in the table above |
+| `RHEL8`, `RHEL9`, `RHEL10`, `UBUNTU20`, `UBUNTU22` | Operating systems to run on |
+| `RHEL8_IP`, `RHEL9_IP`, `RHEL10_IP`, `UBUNTU20_IP`, `UBUNTU22_IP` | IP of the machine for each OS. A checked OS with an empty IP fails validation before anything runs |
+| `SSH_PEM` | Private key (full PEM, including the BEGIN and END lines) for the typed IP |
+| `SSH_USER` | SSH user, default `acceldata` |
+| `SSH_PORT` | SSH port, default `22` |
+
+Example, Apache HBase on one RHEL 8 host:
+
+| Parameter | Value |
+|---|---|
+| `HBASE_UPSTREAM` | checked |
+| `GIT_BRANCH` | empty (uses `branch-2.6`) |
+| `RHEL8` | checked |
+| `RHEL8_IP` | `10.100.11.31` |
+| `SSH_USER` / `SSH_PORT` | `acceldata` / `22` |
+| `SSH_PEM` | the private key |
+
+## Running several components at once
+
+Start a separate build for each component. Builds do not wait for each other, so Hive, Pinot, and HBase can all run together:
+
+- build N: `ODP_UPSTREAM_HIVE`
+- build N+1: `PINOT_ODP`
+- build N+2: `HBASE_ODP`
+
+The job allows concurrent builds and the `usdc_runner` agent has 8 executors. Each build gets its own Jenkins workspace and its own remote work directory (`~/hive-ci-jenkins/<job>-<build>/<component>-<os>`). Each build also keeps its own Java and Maven `PATH` file inside that directory, so a Java 8 build and a Java 17 build on the same host never change each other's tools. Each component uses its own Maven repository under `~/.m2/hive-ci/<component>`, except HBase, which uses the default `~/.m2` (see below).
+
+Checking several components in one build also works, but they then run one after another.
+
+Running several heavy builds on one machine needs enough memory. Maven heaps are 2 GB for Hive and HBase and 6 GB for Pinot, plus the test JVMs. If a build ends with exit code 137 the machine ran out of memory. Run the components on different IPs, or one at a time.
+
+## What a build does
+
+The Jenkins agent `usdc_runner` only launches the work. The OS under test is the machine at the typed IP, and the build stops unless `/etc/os-release` matches the OS you checked.
+
+For each component and OS:
+
+1. Check the Jenkins agent has `bash`, `ssh`, `scp`, `python3`, `tar`, `base64`
+2. Validate the parameters
+3. Load the SSH key from `SSH_PEM` (the key is not printed and the file is deleted afterwards)
+4. Connect to the typed IP
+5. Check `/etc/os-release`
+6. Install Java, Maven, and Git if missing
+7. Verify Java, Maven, and Git
+8. Clone the branch (`git clone --single-branch --depth 1 --branch <branch>`)
+9. Build and run the tests (component-specific, below)
+10. Copy the Surefire and Failsafe XML reports back to Jenkins
+11. Delete the remote work directory
+
+A build is not marked passed when no test report was produced or when any test failed.
+
+### Hive (`ODP_UPSTREAM_HIVE`, `HIVE_UPSTREAM`)
+
+Both run the default 55-module unit-test reactor. The `itests` profile stays off. Docker schema tests (`dbinstall` and `TestSchemaToolForMetastore`) are excluded because the target has no Docker.
+
+- **Apache Hive**: two phases. Phase 1 is `clean install -DskipTests`, which puts every jar, including `hive-exec`, in the local repository. Phase 2 is `install` without `clean`, with tests on and `--fail-at-end`.
+- **ODP Hive**: first `clean install -DskipTests` for all modules. Then the tests are run one module at a time (`-N -f <module>/pom.xml test`) with `-Dmaven.test.failure.ignore=true`. A crash in one module's test run is logged and the next module still runs, so the dependents of a broken module are not skipped.
+- Maven heap `-Xmx2g`. `-U` is not used. Failed-download markers are removed before each attempt, and a phase that fails with HTTP 429 is retried up to three more times, resuming at the module Maven names.
+
+ODP Hive needs these adjustments, applied after checkout and only for ODP:
+
+- ODP-main asks for unpublished `3.3.6.6-SNAPSHOT` Hadoop, ZooKeeper, Tez, HBase, Kafka, Kudu, and Druid artifacts. The build pins them to the published `3.3.6.6-1011` release and resolves them from `odp-staging-central` and `odp-staging-release` at `https://repo1.acceldata.dev/repository/`. Hive's own modules stay on the reactor SNAPSHOT.
+- One bare `assertNotNull` in `TestDbNotificationListener` (`itests/hcatalog-unit`) is written as `Assert.assertNotNull`, so test compilation does not fail.
+- `itests/qtest` requests Guice `4.1.0.3.3.6.6-SNAPSHOT`, which does not exist. Those three versions are rewritten to `4.1.0`, the version Apache Hive uses.
+- JUnit Platform `1.11.2` is pinned in the root `dependencyManagement` and as test dependencies of Hive Metastore Server, so Surefire `3.5.1` can discover tests there.
+
+### Pinot (`PINOT_ODP`, `PINOT_UPSTREAM`)
+
+One Maven pass:
+
+```
+mvn -T 4 -B -ntp -fn clean install \
+  -Dmaven.repo.local=$HOME/.m2/hive-ci/<component> \
+  -Dmaven.buildNumber.skip=true \
+  -DskipTests=false -Dmaven.test.skip=false \
+  -Dmaven.test.failure.ignore=true \
+  -DSKIP_INTEGRATION_TESTS=false
+```
+
+The Maven heap is `-Xms512m -Xmx6g`. `-fn` lets the run continue past a failed module.
+
+`PINOT_ODP` also uses `--settings` with the Acceldata repositories and `-Dodp.release.version=3.3.6.6-1011`, so the Hadoop, ZooKeeper, Kafka, Spark, and Flink dependencies resolve to the published release instead of the missing `3.3.6.6-SNAPSHOT`.
+
+### HBase (`HBASE_ODP`, `HBASE_UPSTREAM`)
+
+Two Maven runs, with the `runSmallTests` profile:
+
+```
+mvn -B -V -ntp -Dfile.encoding=UTF-8 [-Dzookeeper.version=3.8.4] -DskipTests package
+
+mvn -B -V -ntp -Dfile.encoding=UTF-8 [-Dzookeeper.version=3.8.4] \
+  -DskipTests=false -Dmaven.test.failure.ignore=true --fail-at-end \
+  -P runSmallTests test
+```
+
+`-Dzookeeper.version=3.8.4` is added for `HBASE_ODP` only. ODP HBase asks for a `3.8.4.3.3.6.6-SNAPSHOT` ZooKeeper that is not published. Apache HBase does not need it.
+
+The remote `~/.m2/settings.xml` is never replaced, because it carries the Maven mirror configuration the build relies on. HBase uses the default `~/.m2` repository and does not pass `--settings`. HBase also defines the profiles `runDevTests` and `runAllTests`. The pipeline runs `runSmallTests`. `hbase_build` reads the environment variables `TEST_PROFILE` and `ODP_ZOOKEEPER_VERSION` if you need a different profile or ZooKeeper version.
+
+## Reports
+
+- JUnit: the build's Test Result page, from the Surefire and Failsafe XML
+- Allure: `http://95.216.35.136:8080/job/Unit_test_Pipeline/<build-number>/allure/`
+- Archived files: `results/**`, including the Maven log
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `Jenkinsfile` | The pipeline. It embeds `scripts/hive-ci.sh` and `scripts/allure_from_surefire.py` as base64, because the job stores its script inline |
+| `scripts/hive-ci.sh` | The driver. Local phases run on the Jenkins agent and SSH to the typed IP. `remote-*` phases run on that IP |
+| `scripts/allure_from_surefire.py` | Converts the Surefire XML into Allure results and decides pass or fail |
+
+`hive-ci.sh` phases: `connect`, `check-os`, `bootstrap-tools`, `verify-tools`, `checkout`, `build`, `pack`, `cleanup`, and `self-test` (local checks, no network).
+
+The inline job does not read this repository. After you change `scripts/hive-ci.sh`, regenerate its base64 copy inside `Jenkinsfile` and update the job script from `Jenkinsfile`. Jenkins rejects a single Groovy string longer than 65535 characters, so the script is embedded as two halves (`END_HIVE_CI_B64` and `END_HIVE_CI_B64_2`) that are decoded into one file. Split on a 76-character line boundary.
+
+## Administrator requirements
+
+- The `usdc_runner` agent must stay online.
+- The OS labels (`rhel8`, `ubuntu22`, and so on) are not used. The OS under test is the machine at the typed IP.
+- The SSH user on each target needs outbound HTTPS to GitHub, `api.adoptium.net`, and `archive.apache.org`. ODP builds also need `https://repo1.acceldata.dev/repository/`.
+- Paste `SSH_PEM` on the build form, or create the Jenkins credential `hive-cluster-ssh-key` and leave the field empty. Storing the key as a Jenkins credential is safer than a build parameter.
+- Do not commit passwords or keys to this repository.
