@@ -1556,21 +1556,29 @@ airflow_build() {
         airflow_say "Installing the Airflow 2.8.3 source tree (editable) with the devel-tests extra"
         "${pip[@]}" -e "${src}[devel-tests]" 2>&1 | tee -a "$AIRFLOW_LOG"
     else
-        # These packages are installed from the checkout, so uv uses their source
-        # versions. The released-version pins for them (for example
-        # common-compat==1.15.0) cannot match a source tree and make the resolve
-        # fail, so those pins are left out of this one step. Every other pin applies.
-        local source_pins='^(apache-airflow|apache-airflow-core|apache-airflow-task-sdk|apache-airflow-devel-common|apache-airflow-mypy|apache-airflow-providers-(common-compat|common-io|common-sql|standard|smtp))=='
+        # Airflow 3.2.2 is a uv workspace. The core packages, the providers that
+        # core depends on, and the shared/* packages are installed from the
+        # checkout. Their released pins in the constraints (for example
+        # common-compat==1.15.0) are not on the index, so those pins are left
+        # out of this one step. The dropped pins are written to
+        # results/constraint-overrides.txt. Every other pin still applies.
+        local source_pins='^(apache-airflow|apache-airflow-core|apache-airflow-task-sdk|apache-airflow-devel-common|apache-airflow-mypy|apache-airflow-providers-(common-compat|common-io|common-sql|standard|smtp)|apache-airflow-shared-[a-z-]+)=='
         local ed_constraints="$results/constraints-editable.txt"
         grep -v -E "$source_pins" "$constraints" > "$ed_constraints" || true
         {
             printf '# Pins left out of the editable source install of Airflow %s (installed from the checkout instead):\n' "$AIRFLOW_VERSION"
             grep -E "$source_pins" "$constraints" || true
         } > "$results/constraint-overrides.txt"
-        airflow_say "Constraint override: the pins for the packages installed from source are left out of the editable step (results/constraint-overrides.txt)"
-        airflow_say "Installing the Airflow 3.2.2 workspace packages (editable): airflow-core, task-sdk, devel-common"
-        "$uv_bin" pip install --python "$py" -c "$ed_constraints" \
-            -e "$src/airflow-core" -e "$src/task-sdk" -e "$src/devel-common[basic]" 2>&1 | tee -a "$AIRFLOW_LOG"
+        local -a ed=(-e "$src/airflow-core" -e "$src/task-sdk" -e "$src/devel-common[basic]"
+            -e "$src/providers/common/compat" -e "$src/providers/common/io" -e "$src/providers/common/sql"
+            -e "$src/providers/standard" -e "$src/providers/smtp")
+        local shared_dir
+        for shared_dir in "$src"/shared/*/; do
+            ed+=(-e "${shared_dir%/}")
+        done
+        airflow_say "Constraint override: the source packages' pins are left out of the editable step (results/constraint-overrides.txt)"
+        airflow_say "Installing the Airflow 3.2.2 workspace from source (editable): core, task-sdk, devel-common, the common/standard/smtp providers, and shared/*"
+        "$uv_bin" pip install --python "$py" -c "$ed_constraints" "${ed[@]}" 2>&1 | tee -a "$AIRFLOW_LOG"
     fi
     if [ "$AIRFLOW_FLAVOR" = "odp" ] && [ "$AIRFLOW_VERSION" = "3.2.2" ]; then
         # --no-deps: the package declares apache-airflow, which must not be re-resolved.
