@@ -1281,6 +1281,79 @@ airflow_settings() {
     AIRFLOW_VENV="${REMOTE_ROOT:?}/venv-airflow-${AIRFLOW_VERSION}-${AIRFLOW_FLAVOR}"
 }
 
+# OS packages the ODP requirements need to compile python-ldap, gssapi (Kerberos)
+# and the XML/ODBC bindings. Same list as odp/install_prereqs.sh, plus the
+# compiler and SASL, OpenSSL, and libffi headers that script assumes are present.
+# Missing packages are installed with `sudo -n` when the SSH user has it. Without
+# it the stage fails here with the exact list, instead of later inside a compile.
+airflow_prereqs() {
+    local id id_like family required optional p
+    local missing="" missing_optional="" pm
+    id=$(sed -n 's/^ID=//p' /etc/os-release | head -n 1 | tr -d '"')
+    id_like=$(sed -n 's/^ID_LIKE=//p' /etc/os-release | head -n 1 | tr -d '"')
+    case " $id $id_like " in
+        *" rhel "*|*" centos "*|*" fedora "*|*" rocky "*|*" almalinux "*) family=rpm ;;
+        *" debian "*|*" ubuntu "*) family=deb ;;
+        *) die "No OS package list for '$id'. Install a C compiler and the LDAP, Kerberos, and SASL development headers." ;;
+    esac
+    if [ "$family" = "rpm" ]; then
+        required="gcc gcc-c++ make krb5-devel openldap-devel cyrus-sasl-devel openssl-devel libffi-devel"
+        optional="libxml2-devel xmlsec1 xmlsec1-devel xmlsec1-openssl-devel libtool-ltdl-devel unixODBC unixODBC-devel"
+    else
+        required="build-essential pkg-config libkrb5-dev krb5-config libldap2-dev libsasl2-dev libssl-dev libffi-dev"
+        optional="libxml2-dev xmlsec1 libxmlsec1-dev libxmlsec1-openssl libltdl-dev unixodbc unixodbc-dev"
+    fi
+
+    airflow_pkg_installed() {
+        if [ "$family" = "rpm" ]; then rpm -q "$1" >/dev/null 2>&1; else dpkg -s "$1" >/dev/null 2>&1; fi
+    }
+    for p in $required; do
+        airflow_pkg_installed "$p" || missing="$missing $p"
+    done
+    for p in $optional; do
+        airflow_pkg_installed "$p" || missing_optional="$missing_optional $p"
+    done
+    missing="${missing# }"
+    missing_optional="${missing_optional# }"
+    if [ -z "$missing$missing_optional" ]; then
+        printf 'OS packages for the ODP Airflow build are installed.\n'
+        return 0
+    fi
+    printf 'Missing required OS packages: %s\n' "${missing:-none}"
+    printf 'Missing optional OS packages: %s\n' "${missing_optional:-none}"
+
+    if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+        if [ "$family" = "rpm" ]; then
+            if command -v dnf >/dev/null 2>&1; then pm=dnf; else pm=yum; fi
+            [ -z "$missing" ] || sudo -n "$pm" install -y $missing || true
+            for p in $missing_optional; do
+                sudo -n "$pm" install -y "$p" || printf 'WARNING: optional package %s could not be installed\n' "$p"
+            done
+        else
+            sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update || true
+            [ -z "$missing" ] || sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y $missing || true
+            for p in $missing_optional; do
+                sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y "$p" || printf 'WARNING: optional package %s could not be installed\n' "$p"
+            done
+        fi
+        missing=""
+        for p in $required; do
+            airflow_pkg_installed "$p" || missing="$missing $p"
+        done
+        missing="${missing# }"
+        [ -z "$missing" ] || die "These required OS packages are still missing after the install attempt: $missing"
+        printf 'Required OS packages are installed.\n'
+    elif [ -n "$missing" ]; then
+        if [ "$family" = "rpm" ]; then
+            die "Required OS packages are missing and ${USER:-the SSH user} has no passwordless sudo: $missing. As root run: dnf install -y $missing"
+        else
+            die "Required OS packages are missing and ${USER:-the SSH user} has no passwordless sudo: $missing. As root run: apt-get install -y $missing"
+        fi
+    else
+        printf 'WARNING: optional OS packages are missing and sudo is not available: %s\n' "$missing_optional"
+    fi
+}
+
 airflow_bootstrap_tools() {
     airflow_settings
     local tools="$HOME/hive-ci-tools"
@@ -1308,6 +1381,10 @@ airflow_bootstrap_tools() {
     command -v git >/dev/null 2>&1 || die "git is still not on PATH"
     local git_bin
     git_bin=$(dirname "$(abs_bin git)")
+
+    if [ "$AIRFLOW_FLAVOR" = "odp" ]; then
+        airflow_prereqs
+    fi
 
     if [ ! -x "$uv_bin" ]; then
         local arch triple expected archive actual
@@ -1470,6 +1547,8 @@ airflow_build() {
 
     local -a pip=("$uv_bin" pip install --python "$py" -c "$constraints")
     if [ "$AIRFLOW_FLAVOR" = "odp" ]; then
+        # Same as odp/buildtarball*.sh: C99 mode for gssapi and krb5.
+        export CFLAGS="-std=gnu99" CXXFLAGS="-std=gnu99"
         airflow_say "Installing ODP requirements (odp/requirements.txt)"
         "${pip[@]}" -r "$src/odp/requirements.txt" 2>&1 | tee -a "$AIRFLOW_LOG"
     fi
