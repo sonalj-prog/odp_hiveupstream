@@ -151,6 +151,8 @@ The unit tests write `results/pytest-reports/TEST-airflow-*.xml` (JUnit, read by
 
 Tests run with `TZ=UTC`, as in Airflow's own CI. Date-based tests that use `time_machine` fail on hosts east of UTC otherwise. For ODP 3.2.2, `airflow db migrate` creates a SQLite metadata DB under `airflow-home` before the Ranger auth manager tests, because some of them call the FAB code that reads the `dag` table.
 
+For 3.2.2, `airflow-core`, `task-sdk`, `devel-common`, and `shared/*` are installed from the checkout with `uv pip install --no-sources`. The providers stay at the released versions in the constraints. The in-tree provider copies on `ODP-main-3.2.2` are older (for example `common-compat` 1.14.1 versus the pinned 1.15.0) and would break `pip check`.
+
 Downloads (uv, Python, packages) are retried up to four times, but only on network errors such as a connection reset or a timeout. Resolution and build errors fail at once.
 
 `AIRFLOW_KNOWN_BROKEN_TESTS` in `scripts/hive-ci.sh` lists tests that cannot pass against the pinned dependencies because the test itself is wrong. Each one is deselected, written to `results/known-failures.txt` and `not-run.txt` with the reason, and reported as a skipped test in JUnit and Allure. The current entry is the ODP test `test_list_filtering_asks_ranger_instead_of_fab`. Its stub `_User` has no `perms` attribute, and `apache-airflow-providers-fab` 3.6.4 reads `user.perms`. Remove the entry once the test is fixed in the ODP repo.
