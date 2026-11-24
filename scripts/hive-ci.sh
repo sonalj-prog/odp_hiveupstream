@@ -1556,8 +1556,21 @@ airflow_build() {
         airflow_say "Installing the Airflow 2.8.3 source tree (editable) with the devel-tests extra"
         "${pip[@]}" -e "${src}[devel-tests]" 2>&1 | tee -a "$AIRFLOW_LOG"
     else
+        # These packages are installed from the checkout, so uv uses their source
+        # versions. The released-version pins for them (for example
+        # common-compat==1.15.0) cannot match a source tree and make the resolve
+        # fail, so those pins are left out of this one step. Every other pin applies.
+        local source_pins='^(apache-airflow|apache-airflow-core|apache-airflow-task-sdk|apache-airflow-devel-common|apache-airflow-mypy|apache-airflow-providers-(common-compat|common-io|common-sql|standard|smtp))=='
+        local ed_constraints="$results/constraints-editable.txt"
+        grep -v -E "$source_pins" "$constraints" > "$ed_constraints" || true
+        {
+            printf '# Pins left out of the editable source install of Airflow %s (installed from the checkout instead):\n' "$AIRFLOW_VERSION"
+            grep -E "$source_pins" "$constraints" || true
+        } > "$results/constraint-overrides.txt"
+        airflow_say "Constraint override: the pins for the packages installed from source are left out of the editable step (results/constraint-overrides.txt)"
         airflow_say "Installing the Airflow 3.2.2 workspace packages (editable): airflow-core, task-sdk, devel-common"
-        "${pip[@]}" -e "$src/airflow-core" -e "$src/task-sdk" -e "$src/devel-common[basic]" 2>&1 | tee -a "$AIRFLOW_LOG"
+        "$uv_bin" pip install --python "$py" -c "$ed_constraints" \
+            -e "$src/airflow-core" -e "$src/task-sdk" -e "$src/devel-common[basic]" 2>&1 | tee -a "$AIRFLOW_LOG"
     fi
     if [ "$AIRFLOW_FLAVOR" = "odp" ] && [ "$AIRFLOW_VERSION" = "3.2.2" ]; then
         # --no-deps: the package declares apache-airflow, which must not be re-resolved.
