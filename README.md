@@ -149,6 +149,14 @@ Steps on the target: install uv 0.13.9 under `~/hive-ci-tools` (checksum verifie
 
 The unit tests write `results/pytest-reports/TEST-airflow-*.xml` (JUnit, read by Jenkins and Allure) and `coverage.xml` when `pytest-cov` is installed. The results also include `constraints-used.txt`, `airflow-build.log`, `pip-check.txt`, and `not-run.txt`. `not-run.txt` lists what this pipeline does not run: integration, system, and external-service tests, and database-marked tests.
 
+Tests run with `TZ=UTC`, as in Airflow's own CI. Date-based tests that use `time_machine` fail on hosts east of UTC otherwise. For ODP 3.2.2, `airflow db migrate` creates a SQLite metadata DB under `airflow-home` before the Ranger auth manager tests, because some of them call the FAB code that reads the `dag` table.
+
+Downloads (uv, Python, packages) are retried up to four times, but only on network errors such as a connection reset or a timeout. Resolution and build errors fail at once.
+
+`AIRFLOW_KNOWN_BROKEN_TESTS` in `scripts/hive-ci.sh` lists tests that cannot pass against the pinned dependencies because the test itself is wrong. Each one is deselected, written to `results/known-failures.txt` and `not-run.txt` with the reason, and reported as a skipped test in JUnit and Allure. The current entry is the ODP test `test_list_filtering_asks_ranger_instead_of_fab`. Its stub `_User` has no `perms` attribute, and `apache-airflow-providers-fab` 3.6.4 reads `user.perms`. Remove the entry once the test is fixed in the ODP repo.
+
+The target needs outbound HTTPS to `pypi.org` and `files.pythonhosted.org` for Airflow.
+
 Java and Maven are not used for Airflow. Git is still required on the target.
 
 ## Reports
