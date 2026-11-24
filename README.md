@@ -153,6 +153,10 @@ Tests run with `TZ=UTC`, as in Airflow's own CI. Date-based tests that use `time
 
 For 3.2.2, `airflow-core`, `task-sdk`, `devel-common`, and `shared/*` are installed from the checkout with `uv pip install --no-sources`. The providers stay at the released versions in the constraints. The in-tree provider copies on `ODP-main-3.2.2` are older (for example `common-compat` 1.14.1 versus the pinned 1.15.0) and would break `pip check`.
 
+For ODP 2.8.3, `odp/constraints-3.11.txt` contradicts itself (for example `cryptography==48.0.1` needs `cffi>=2`, but `cffi` is pinned to 1.16.0), so no environment can satisfy every pin. The pipeline resolves `odp/requirements.txt` with the constraints as preferences, so every pin is kept wherever it is compatible. Each pin that had to move is listed in `results/constraint-overrides.txt` (about six packages: `boto3`, `botocore`, `s3transfer`, `cryptography`, `pyasn1`, `pyasn1-modules`). The source tree is then installed against exactly that resolved set. The resolved file is saved as `results/odp-resolved-requirements.txt`. Fixing the constraints file in the ODP repo removes the need for this.
+
+For 2.8.3 the tests also need `kubernetes`, `numpy`, `deltalake`, and the Google provider, which the `devel-tests` extra does not install. Upstream installs the `google` and `cncf.kubernetes` extras, ODP already has them in its requirements, and both add `numpy` and `deltalake` under the constraints.
+
 Downloads (uv, Python, packages) are retried up to four times, but only on network errors such as a connection reset or a timeout. Resolution and build errors fail at once.
 
 `AIRFLOW_KNOWN_BROKEN_TESTS` in `scripts/hive-ci.sh` lists tests that cannot pass against the pinned dependencies because the test itself is wrong. Each one is deselected, written to `results/known-failures.txt` and `not-run.txt` with the reason, and reported as a skipped test in JUnit and Allure. The current entry is the ODP test `test_list_filtering_asks_ranger_instead_of_fab`. Its stub `_User` has no `perms` attribute, and `apache-airflow-providers-fab` 3.6.4 reads `user.perms`. Remove the entry once the test is fixed in the ODP repo.

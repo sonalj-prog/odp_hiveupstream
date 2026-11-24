@@ -1605,12 +1605,56 @@ airflow_build() {
     if [ "$AIRFLOW_FLAVOR" = "odp" ]; then
         # Same as odp/buildtarball*.sh: C99 mode for gssapi and krb5.
         export CFLAGS="-std=gnu99" CXXFLAGS="-std=gnu99"
+    fi
+    if [ "$AIRFLOW_FLAVOR" = "odp" ] && [ "$AIRFLOW_VERSION" = "2.8.3" ]; then
+        # odp/constraints-3.11.txt contradicts itself (for example cryptography
+        # 48.0.1 needs cffi>=2 but cffi is pinned to 1.16.0; botocore 1.33.13
+        # needs urllib3<2.1 but urllib3 is pinned to 2.7.0), so no environment
+        # can satisfy every pin. odp/requirements.txt alone does resolve. It is
+        # resolved with the constraints as soft preferences (uv keeps a pin
+        # wherever it is compatible), and every pin that had to move is written
+        # to results/constraint-overrides.txt. Nothing is skipped silently.
+        local resolved="$results/odp-resolved-requirements.txt"
+        cp "$constraints" "$resolved"
+        airflow_say "ODP 2.8.3: resolving odp/requirements.txt with the ODP constraints as preferences (the constraints alone are inconsistent)"
+        airflow_net_retry "$uv_bin" pip compile --python "$py" --no-header --no-annotate \
+            "$src/odp/requirements.txt" -o "$resolved"
+        "$py" -c '
+import re, sys
+def load(path):
+    pins = {}
+    for line in open(path):
+        m = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;]+)", line)
+        if m:
+            pins[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = m.group(2)
+    return pins
+want, got = load(sys.argv[1]), load(sys.argv[2])
+moved = sorted(k for k in want if k in got and want[k] != got[k])
+print("# ODP constraint pins that had to change so that odp/requirements.txt resolves (pin -> installed):")
+for k in moved:
+    print("%s %s -> %s" % (k, want[k], got[k]))
+' "$constraints" "$resolved" > "$results/constraint-overrides.txt"
+        airflow_say "Constraint pins changed to make the ODP requirements resolve:"
+        sed 1d "$results/constraint-overrides.txt" | tee -a "$AIRFLOW_LOG"
+        airflow_say "Installing the resolved ODP requirements"
+        airflow_net_retry "$uv_bin" pip install --python "$py" -r "$resolved"
+        # The source install below is held to exactly what was just installed.
+        grep -E '^[A-Za-z]' "$resolved" | grep -v -i -E '^apache-airflow==' > "$results/constraints-step2.txt" || true
+        pip=(airflow_net_retry "$uv_bin" pip install --python "$py" -c "$results/constraints-step2.txt")
+    elif [ "$AIRFLOW_FLAVOR" = "odp" ]; then
         airflow_say "Installing ODP requirements (odp/requirements.txt)"
         "${pip[@]}" -r "$src/odp/requirements.txt"
     fi
     if [ "$AIRFLOW_VERSION" = "2.8.3" ]; then
-        airflow_say "Installing the Airflow 2.8.3 source tree (editable) with the devel-tests extra"
-        "${pip[@]}" -e "${src}[devel-tests]"
+        # devel-tests alone lacks kubernetes, numpy, deltalake, and the Google
+        # provider that tests/utils and tests/serialization import. ODP already
+        # installs kubernetes and the Google provider from its requirements.
+        local extras="devel-tests" extra_pkgs=(numpy deltalake)
+        if [ "$AIRFLOW_FLAVOR" = "upstream" ]; then
+            extras="devel-tests,google,cncf.kubernetes"
+        fi
+        airflow_say "Installing the Airflow 2.8.3 source tree (editable) with extras [${extras}] and ${extra_pkgs[*]}"
+        "${pip[@]}" -e "${src}[${extras}]" "${extra_pkgs[@]}"
     else
         # Airflow 3.2.2 is a uv workspace. Core, task-sdk, devel-common, and the
         # shared/* packages are installed from the checkout, so their pins are
