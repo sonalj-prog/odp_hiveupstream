@@ -18,6 +18,10 @@ Each component has its own checkbox. Check one or more, and each gets the Java a
 | `PINOT_UPSTREAM` | `https://github.com/apache/pinot.git` | `master` | 25 | 3.10.0 |
 | `HBASE_ODP` | `https://github.com/acceldata-io/hbase.git` | `ODP-main` | 8 | 3.9.6 |
 | `HBASE_UPSTREAM` | `https://github.com/apache/hbase.git` | `branch-2.6` | 8 | 3.9.6 |
+| `AIRFLOW_ODP_2_8_3` | `https://github.com/acceldata-io/airflow.git` | `ODP-main` | - | - |
+| `AIRFLOW_ODP_3_2_2` | `https://github.com/acceldata-io/airflow.git` | `ODP-main-3.2.2` | - | - |
+| `AIRFLOW_UPSTREAM_2_8_3` | `https://github.com/apache/airflow.git` | tag `2.8.3` | - | - |
+| `AIRFLOW_UPSTREAM_3_2_2` | `https://github.com/apache/airflow.git` | tag `3.2.2` | - | - |
 
 For the Pinot components the Java and Maven versions are read from `jdk.version` and `maven.version` in the `pom.xml` of the branch that is checked out, so a different branch brings its own toolchain.
 
@@ -28,6 +32,8 @@ If the Java or Maven version is not already on the target, the pipeline download
 | Parameter | Meaning |
 |---|---|
 | `ODP_UPSTREAM_HIVE`, `HIVE_UPSTREAM`, `PINOT_ODP`, `PINOT_UPSTREAM`, `HBASE_ODP`, `HBASE_UPSTREAM` | Components to build and test |
+| `AIRFLOW_ODP_2_8_3`, `AIRFLOW_ODP_3_2_2`, `AIRFLOW_UPSTREAM_2_8_3`, `AIRFLOW_UPSTREAM_3_2_2` | Airflow version to build and test. Each one is its own run with its own virtualenv |
+| `AIRFLOW_TEST_PATHS` | Airflow only: unit test paths relative to the source root, for example `tests/utils`. Empty uses the default subset of the selected version |
 | `GIT_BRANCH` | Branch to check out for every checked component. Empty uses the default branch in the table above |
 | `RHEL8`, `RHEL9`, `RHEL10`, `UBUNTU20`, `UBUNTU22` | Operating systems to run on |
 | `RHEL8_IP`, `RHEL9_IP`, `RHEL10_IP`, `UBUNTU20_IP`, `UBUNTU22_IP` | IP of the machine for each OS. A checked OS with an empty IP fails validation before anything runs |
@@ -127,6 +133,23 @@ mvn -B -V -ntp -Dfile.encoding=UTF-8 [-Dzookeeper.version=3.8.4] \
 `-Dzookeeper.version=3.8.4` is added for `HBASE_ODP` only. ODP HBase asks for a `3.8.4.3.3.6.6-SNAPSHOT` ZooKeeper that is not published. Apache HBase does not need it.
 
 HBase downloads through the Acceldata mirror of Maven Central, `https://repo1.acceldata.dev/repository/odp-central/`. Maven Central itself rate-limited the target host (HTTP 429) on the first plugin download in build 25, and the mirror avoids that. The build writes a per-run `hbase-settings.xml` with a `central` mirror and passes it with `--settings`. The host's own `~/.m2/settings.xml` is not read or changed for HBase, and HBase uses the default `~/.m2` repository. HBase also defines the profiles `runDevTests` and `runAllTests`. The pipeline runs `runSmallTests`. `hbase_build` reads the environment variables `TEST_PROFILE` and `ODP_ZOOKEEPER_VERSION` if you need a different profile or ZooKeeper version.
+
+### Airflow (`AIRFLOW_ODP_2_8_3`, `AIRFLOW_ODP_3_2_2`, `AIRFLOW_UPSTREAM_2_8_3`, `AIRFLOW_UPSTREAM_3_2_2`)
+
+Check the version you want. Checking 2.8.3 runs only the 2.8.3 flow, and checking 3.2.2 runs only the 3.2.2 flow. The two never share a virtualenv or constraints file.
+
+| Version | Python | Constraints | Source |
+|---|---|---|---|
+| 2.8.3 (ODP) | 3.11 | `odp/constraints-3.11.txt` with the pin removals from `odp/buildtarball*.sh`, plus `odp/requirements.txt` | `ODP-main` |
+| 3.2.2 (ODP) | 3.12 | `odp/constraints-3.12.txt` with the pin removals from `odp/buildtarball*.sh`, plus `odp/requirements.txt`; then the Ranger auth manager with `--no-deps` | `ODP-main-3.2.2` |
+| 2.8.3 (upstream) | 3.11 | `constraints-2.8.3/constraints-3.11.txt` from apache/airflow | tag `2.8.3` |
+| 3.2.2 (upstream) | 3.12 | `constraints-3.2.2/constraints-3.12.txt` from apache/airflow | tag `3.2.2` |
+
+Steps on the target: install uv 0.13.9 under `~/hive-ci-tools` (checksum verified), install the managed Python (`uv python install`), check that the source reports the selected version, create `venv-airflow-<version>-<flavor>`, install the constraints and the editable source, run `uv pip check`, record `installed-packages.txt`, import `airflow` and check its version, then run the unit tests serially with `--skip-db-tests`.
+
+The unit tests write `results/pytest-reports/TEST-airflow-*.xml` (JUnit, read by Jenkins and Allure) and `coverage.xml` when `pytest-cov` is installed. The results also include `constraints-used.txt`, `airflow-build.log`, `pip-check.txt`, and `not-run.txt`. `not-run.txt` lists what this pipeline does not run: integration, system, and external-service tests, and database-marked tests.
+
+Java and Maven are not used for Airflow. Git is still required on the target.
 
 ## Reports
 

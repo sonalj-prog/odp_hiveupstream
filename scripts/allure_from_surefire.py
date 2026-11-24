@@ -90,7 +90,12 @@ def main():
     project = meta.get("project_label", meta.get("project_id", "Hive"))
     os_name = meta.get("os_label", meta.get("os_id", "os"))
     ip = meta.get("cluster_ip", "")
-    maven_exit = (combo / "maven-exit-code").read_text().strip() if (combo / "maven-exit-code").is_file() else ""
+    # build-exit-code is written by every build (Hive, Pinot, HBase, Airflow).
+    # maven-exit-code is still read for runs made before it existed.
+    exit_file = combo / "build-exit-code"
+    if not exit_file.is_file():
+        exit_file = combo / "maven-exit-code"
+    maven_exit = exit_file.read_text().strip() if exit_file.is_file() else ""
 
     xml_files = list(combo.rglob("TEST-*.xml"))
     total = passed = failed = errors = skipped = 0
@@ -163,13 +168,13 @@ def main():
 
     if maven_exit == "":
         result_name = "BUILD_NOT_RUN"
-        reason = "Maven did not run"
+        reason = "build did not run"
     elif not xml_files:
         result_name = "BUILD_FAILED" if maven_exit != "0" else "NO_TEST_REPORTS"
-        reason = "Maven exit {} and no Surefire or Failsafe XML was produced".format(maven_exit or "unknown")
+        reason = "build exit {} and no test XML report was produced".format(maven_exit or "unknown")
     elif maven_exit != "0":
         result_name = "BUILD_FAILED"
-        reason = "Maven exit {}".format(maven_exit)
+        reason = "build exit {}".format(maven_exit)
     elif failed or errors:
         result_name = "TESTS_FAILED"
         reason = "{} test(s) failed or errored".format(failed + errors)

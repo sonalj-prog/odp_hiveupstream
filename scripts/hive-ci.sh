@@ -382,6 +382,7 @@ export REMOTE_ROOT='$REMOTE_ROOT'
 export FORK_COUNT='$FORK_COUNT'
 export REQUIRED_JAVA_MAJOR='$REQUIRED_JAVA_MAJOR'
 export REQUIRED_MAVEN_VERSION='$REQUIRED_MAVEN_VERSION'
+export AIRFLOW_TEST_PATHS='${AIRFLOW_TEST_PATHS:-}'
 if [ -f "\$REMOTE_ROOT/tools-env.sh" ]; then . "\$REMOTE_ROOT/tools-env.sh"; fi
 EOF
 }
@@ -402,7 +403,14 @@ require_local_env() {
     [[ "$SSH_PORT" =~ ^[0-9]+$ ]] || die "SSH_PORT '$SSH_PORT' is not a number"
     case "$PROJECT" in
         odp-upstream-hive|hive-upstream|pinot-odp|pinot-upstream|hbase-odp|hbase-upstream) ;;
+        airflow-odp-2-8-3|airflow-upstream-2-8-3|airflow-odp-3-2-2|airflow-upstream-3-2-2) ;;
         *) die "Unknown PROJECT '$PROJECT'" ;;
+    esac
+    local paths_re='^[A-Za-z0-9._/ -]*$'
+    local paths="${AIRFLOW_TEST_PATHS:-}"
+    [[ "$paths" =~ $paths_re ]] || die "AIRFLOW_TEST_PATHS may contain only letters, digits, . _ / - and spaces"
+    case " $paths " in
+        *" /"*|*..*) die "AIRFLOW_TEST_PATHS must be relative to the source root and must not contain .." ;;
     esac
 }
 
@@ -608,6 +616,10 @@ java_major_of() {
 # JDKs and Maven under ~/hive-ci-tools are shared and are reused, never
 # deleted, and a lock keeps two runs from downloading the same one together.
 remote_bootstrap_tools() {
+    if airflow_project; then
+        airflow_bootstrap_tools
+        return
+    fi
     : "${REQUIRED_JAVA_MAJOR:?}" "${REQUIRED_MAVEN_VERSION:?}"
     local tools="$HOME/hive-ci-tools"
     local env_file="${REMOTE_ROOT:-$tools}/tools-env.sh"
@@ -729,6 +741,10 @@ remote_bootstrap_tools() {
 }
 
 remote_verify_tools() {
+    if airflow_project; then
+        airflow_verify_tools
+        return
+    fi
     : "${REMOTE_ROOT:?}" "${REQUIRED_JAVA_MAJOR:?}" "${REQUIRED_MAVEN_VERSION:?}"
     mkdir -p "$REMOTE_ROOT/results"
     local out="$REMOTE_ROOT/results/environment.properties"
@@ -1077,6 +1093,10 @@ hbase_build() {
 
 remote_build() {
     : "${REMOTE_ROOT:?}" "${FORK_COUNT:?}" "${PROJECT:?}"
+    if airflow_project; then
+        airflow_build
+        return
+    fi
     [ -f "$REMOTE_ROOT/source/pom.xml" ] || die "Source was not checked out"
     if [ "$PROJECT" = "hbase-odp" ] || [ "$PROJECT" = "hbase-upstream" ]; then
         hbase_build
@@ -1227,6 +1247,304 @@ remote_pack() {
     fi
     tar -C "$REMOTE_ROOT" -czf "$REMOTE_ROOT/results.tgz" results
     printf 'Packed %s\n' "$REMOTE_ROOT/results.tgz"
+}
+
+# ---------------------------------------------------------------------------
+# Apache Airflow: 2.8.3 and 3.2.2, either the Acceldata ODP fork or the Apache
+# upstream tag. Each selected version gets its own virtualenv and its own
+# constraints. Nothing is shared between the two versions.
+#
+# uv and the managed Python live under ~/hive-ci-tools, so no root access is
+# needed on the target. Java and Maven are not used for Airflow. Git is still
+# required because the source is cloned on the target.
+# ---------------------------------------------------------------------------
+UV_VERSION="${UV_VERSION:-0.13.9}"
+UV_SHA256_X86_64="a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5"
+UV_SHA256_AARCH64="0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d"
+
+airflow_project() {
+    case "${PROJECT:-}" in
+        airflow-odp-2-8-3|airflow-upstream-2-8-3|airflow-odp-3-2-2|airflow-upstream-3-2-2) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Sets the version, flavor, Python, and virtualenv for PROJECT.
+airflow_settings() {
+    case "${PROJECT:-}" in
+        airflow-odp-2-8-3)      AIRFLOW_VERSION=2.8.3; AIRFLOW_FLAVOR=odp;      AIRFLOW_PY_VERSION=3.11 ;;
+        airflow-upstream-2-8-3) AIRFLOW_VERSION=2.8.3; AIRFLOW_FLAVOR=upstream; AIRFLOW_PY_VERSION=3.11 ;;
+        airflow-odp-3-2-2)      AIRFLOW_VERSION=3.2.2; AIRFLOW_FLAVOR=odp;      AIRFLOW_PY_VERSION=3.12 ;;
+        airflow-upstream-3-2-2) AIRFLOW_VERSION=3.2.2; AIRFLOW_FLAVOR=upstream; AIRFLOW_PY_VERSION=3.12 ;;
+        *) die "PROJECT '${PROJECT:-}' is not an Airflow project" ;;
+    esac
+    AIRFLOW_VENV="${REMOTE_ROOT:?}/venv-airflow-${AIRFLOW_VERSION}-${AIRFLOW_FLAVOR}"
+}
+
+airflow_bootstrap_tools() {
+    airflow_settings
+    local tools="$HOME/hive-ci-tools"
+    local env_file="${REMOTE_ROOT:?}/tools-env.sh"
+    local uv_dir="$tools/uv-${UV_VERSION}"
+    local uv_bin="$uv_dir/uv"
+    mkdir -p "$tools" "$REMOTE_ROOT/results"
+    exec 9>"$tools/.bootstrap.lock"
+    if command -v flock >/dev/null 2>&1; then
+        flock 9
+    fi
+
+    command -v curl >/dev/null 2>&1 || die "curl is required on the target to download uv and Python"
+    command -v tar >/dev/null 2>&1 || die "tar is required on the target"
+
+    if command -v git >/dev/null 2>&1; then
+        printf 'Git already on PATH: %s\n' "$(git --version)"
+    else
+        printf 'Git is not installed. Trying the OS package, then a user-level Git under %s\n' "$tools"
+        if ! try_package_git; then
+            install_user_git "$tools"
+        fi
+        hash -r
+    fi
+    command -v git >/dev/null 2>&1 || die "git is still not on PATH"
+    local git_bin
+    git_bin=$(dirname "$(abs_bin git)")
+
+    if [ ! -x "$uv_bin" ]; then
+        local arch triple expected archive actual
+        arch=$(uname -m)
+        case "$arch" in
+            x86_64) triple=x86_64-unknown-linux-gnu; expected=$UV_SHA256_X86_64 ;;
+            aarch64) triple=aarch64-unknown-linux-gnu; expected=$UV_SHA256_AARCH64 ;;
+            *) die "No uv build for architecture $arch" ;;
+        esac
+        printf 'Installing uv %s under %s\n' "$UV_VERSION" "$uv_dir"
+        mkdir -p "$uv_dir"
+        archive="$uv_dir/uv.tar.gz"
+        curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${triple}.tar.gz" \
+            || die "Could not download uv ${UV_VERSION} from github.com. Allow outbound HTTPS to github.com."
+        actual=$(file_sha256 "$archive")
+        [ "$actual" = "$expected" ] || die "uv archive checksum mismatch; refusing to install"
+        tar -xzf "$archive" -C "$uv_dir" --strip-components=1
+        rm -f "$archive"
+        chmod 755 "$uv_bin"
+    fi
+    printf 'uv: %s\n' "$("$uv_bin" --version)"
+
+    export UV_CACHE_DIR="$tools/uv-cache"
+    export UV_PYTHON_INSTALL_DIR="$tools/uv-python"
+    if ! "$uv_bin" python find "$AIRFLOW_PY_VERSION" >/dev/null 2>&1; then
+        printf 'Python %s not found. Installing a managed build under %s\n' "$AIRFLOW_PY_VERSION" "$UV_PYTHON_INSTALL_DIR"
+        "$uv_bin" python install "$AIRFLOW_PY_VERSION" \
+            || die "Could not install Python $AIRFLOW_PY_VERSION with uv. Allow outbound HTTPS to github.com, or install Python $AIRFLOW_PY_VERSION system-wide."
+    fi
+
+    if command -v flock >/dev/null 2>&1; then
+        flock -u 9
+    fi
+    exec 9>&-
+    umask 077
+    {
+        printf 'export UV_CACHE_DIR=%q\n' "$UV_CACHE_DIR"
+        printf 'export UV_PYTHON_INSTALL_DIR=%q\n' "$UV_PYTHON_INSTALL_DIR"
+        printf 'export PATH=%q:%q:"$PATH"\n' "$uv_dir" "$git_bin"
+    } > "$env_file"
+    printf 'Tool bootstrap finished (uv, Python %s, Git). Environment file: %s\n' "$AIRFLOW_PY_VERSION" "$env_file"
+}
+
+airflow_verify_tools() {
+    airflow_settings
+    local out="$REMOTE_ROOT/results/environment.properties"
+    mkdir -p "$REMOTE_ROOT/results"
+    {
+        printf 'hostname=%s\n' "$(hostname)"
+        printf 'cluster_ip=%s\n' "$CLUSTER_IP"
+        printf 'os=%s\n' "$OS"
+        printf 'project=%s\n' "$PROJECT"
+    } > "$out"
+    command -v uv >/dev/null 2>&1 || die "uv is not on PATH for ${USER:-the SSH user}. The tools stage did not finish."
+    local uv_version py_bin py_version
+    uv_version=$(uv --version | awk '{print $2}')
+    py_bin=$(uv python find "$AIRFLOW_PY_VERSION") || die "Python $AIRFLOW_PY_VERSION is not available to uv"
+    py_version=$("$py_bin" --version 2>&1 | awk '{print $2}')
+    case "$py_version" in
+        "$AIRFLOW_PY_VERSION".*) ;;
+        *) die "Python $AIRFLOW_PY_VERSION is required. uv found $py_version at $py_bin" ;;
+    esac
+    command -v git >/dev/null 2>&1 || die "git is not installed on the target"
+    {
+        printf 'uv_version=%s\n' "$uv_version"
+        printf 'python_bin=%s\n' "$py_bin"
+        printf 'python_version=%s\n' "$py_version"
+        printf 'git_version=%s\n' "$(git --version | awk '{print $3}')"
+    } >> "$out"
+    printf 'Tools accepted: uv %s, Python %s, Git\n' "$uv_version" "$py_version"
+}
+
+# Writes the constraints file used by this run to $1.
+# ODP: the ODP constraints in the checked-out source, with the same pin removals
+# that odp/buildtarball*.sh apply. Upstream: the Apache constraints file for the tag.
+airflow_constraints() {
+    local dest="$1" src="$2"
+    if [ "$AIRFLOW_FLAVOR" = "odp" ]; then
+        local file="$src/odp/constraints-${AIRFLOW_PY_VERSION}.txt"
+        local deny
+        [ -s "$file" ] || die "ODP constraints file is missing from the source: odp/constraints-${AIRFLOW_PY_VERSION}.txt"
+        if [ "$AIRFLOW_VERSION" = "2.8.3" ]; then
+            deny='^(mysqlclient|aiofiles|cachetools|distlib|filelock|google-auth|kubernetes|kubernetes-asyncio|platformdirs|requests-oauthlib|websocket-client|apache-airflow-providers-cncf-kubernetes|openlineage-python|openlineage-integration-common|openlineage[-_]sql|apache-airflow-providers-openlineage|apache-airflow-providers-common-sql|apache-airflow-providers-common-compat|sqlparse|google-re2)'
+        else
+            deny='^(mysqlclient|aiofiles|cachetools|distlib|filelock|google-auth|kubernetes|kubernetes-asyncio|platformdirs|requests-oauthlib|websocket-client|apache-airflow-providers-cncf-kubernetes|google-re2)'
+        fi
+        grep -v -E "$deny" "$file" > "$dest" || true
+        airflow_say "Constraints: odp/constraints-${AIRFLOW_PY_VERSION}.txt with the ODP pin removals applied"
+    else
+        curl -fsSL --retry 3 -o "$dest" \
+            "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${AIRFLOW_PY_VERSION}.txt" \
+            || die "Could not download the Apache constraints for Airflow ${AIRFLOW_VERSION} on Python ${AIRFLOW_PY_VERSION}"
+        airflow_say "Constraints: Apache constraints-${AIRFLOW_VERSION} constraints-${AIRFLOW_PY_VERSION}.txt"
+    fi
+    [ -s "$dest" ] || die "The constraints file is empty"
+}
+
+airflow_say() {
+    printf '%s\n' "$*" | tee -a "$AIRFLOW_LOG"
+}
+
+airflow_build() {
+    airflow_settings
+    : "${REMOTE_ROOT:?}"
+    local src="$REMOTE_ROOT/source"
+    local results="$REMOTE_ROOT/results"
+    local py="$AIRFLOW_VENV/bin/python"
+    local constraints="$results/constraints-used.txt"
+    local paths="${AIRFLOW_TEST_PATHS:-}"
+    local init found uv_bin
+    local rc=0 ranger_rc=0 final_rc=0
+    local -a path_args=()
+    local -a cov=()
+
+    mkdir -p "$results/pytest-reports" "$REMOTE_ROOT/airflow-home"
+    AIRFLOW_LOG="$results/airflow-build.log"
+    export AIRFLOW_LOG
+    # Written first, so a failure before pytest is reported as a failed build.
+    printf '1\n' > "$results/build-exit-code"
+    : > "$AIRFLOW_LOG"
+    uv_bin=$(command -v uv) || die "uv is not on PATH. The tools stage did not finish."
+    [ -f "$src/pyproject.toml" ] || [ -f "$src/airflow-core/pyproject.toml" ] || die "Source was not checked out"
+
+    if [ "$AIRFLOW_VERSION" = "2.8.3" ]; then
+        init="$src/airflow/__init__.py"
+    else
+        init="$src/airflow-core/src/airflow/__init__.py"
+    fi
+    [ -f "$init" ] || die "Airflow version file not found in the checkout: ${init#"$src"/}"
+    found=$(awk -F'"' '/^__version__ *=/ {print $2; exit}' "$init")
+    case "$found" in
+        "$AIRFLOW_VERSION"|"$AIRFLOW_VERSION".*|"$AIRFLOW_VERSION"+*) ;;
+        *) die "The checkout reports Airflow '$found', not $AIRFLOW_VERSION. Check the branch." ;;
+    esac
+    airflow_say "Airflow ${AIRFLOW_VERSION} (${AIRFLOW_FLAVOR}) on Python ${AIRFLOW_PY_VERSION}. Source reports version ${found}."
+
+    if [ -z "$paths" ]; then
+        if [ "$AIRFLOW_VERSION" = "2.8.3" ]; then
+            paths="tests/utils tests/serialization"
+        else
+            paths="airflow-core/tests/unit/utils airflow-core/tests/unit/serialization"
+        fi
+    fi
+    read -r -a path_args <<< "$paths"
+    local p
+    for p in "${path_args[@]}"; do
+        [ -e "$src/$p" ] || die "Test path not found in the checkout: $p"
+    done
+    airflow_say "Unit test paths: ${path_args[*]}"
+
+    airflow_constraints "$constraints" "$src"
+    if [ "$AIRFLOW_FLAVOR" = "odp" ]; then
+        cp "$src/odp/requirements.txt" "$results/odp-requirements.txt"
+    fi
+
+    airflow_say "Creating virtualenv $AIRFLOW_VENV"
+    rm -rf "$AIRFLOW_VENV"
+    uv venv --python "$AIRFLOW_PY_VERSION" "$AIRFLOW_VENV" 2>&1 | tee -a "$AIRFLOW_LOG"
+
+    local -a pip=("$uv_bin" pip install --python "$py" -c "$constraints")
+    if [ "$AIRFLOW_FLAVOR" = "odp" ]; then
+        airflow_say "Installing ODP requirements (odp/requirements.txt)"
+        "${pip[@]}" -r "$src/odp/requirements.txt" 2>&1 | tee -a "$AIRFLOW_LOG"
+    fi
+    if [ "$AIRFLOW_VERSION" = "2.8.3" ]; then
+        airflow_say "Installing the Airflow 2.8.3 source tree (editable) with the devel-tests extra"
+        "${pip[@]}" -e "${src}[devel-tests]" 2>&1 | tee -a "$AIRFLOW_LOG"
+    else
+        airflow_say "Installing the Airflow 3.2.2 workspace packages (editable): airflow-core, task-sdk, devel-common"
+        "${pip[@]}" -e "$src/airflow-core" -e "$src/task-sdk" -e "$src/devel-common[basic]" 2>&1 | tee -a "$AIRFLOW_LOG"
+    fi
+    if [ "$AIRFLOW_FLAVOR" = "odp" ] && [ "$AIRFLOW_VERSION" = "3.2.2" ]; then
+        # --no-deps: the package declares apache-airflow, which must not be re-resolved.
+        airflow_say "Installing the Ranger authorization manager (--no-deps)"
+        "$uv_bin" pip install --python "$py" --no-deps "$src/odp-airflow-ranger-auth-manager" 2>&1 | tee -a "$AIRFLOW_LOG"
+    fi
+
+    # Installation is not success. Check the resolved set and the real import.
+    airflow_say "Dependency check (uv pip check)"
+    if ! "$uv_bin" pip check --python "$py" 2>&1 | tee "$results/pip-check.txt"; then
+        airflow_say "pip check reported broken requirements. The build is marked failed."
+        final_rc=1
+    fi
+    "$uv_bin" pip freeze --python "$py" > "$results/installed-packages.txt"
+    "$uv_bin" pip list --python "$py" > "$results/pip-list.txt"
+
+    local imported
+    imported=$("$py" -c 'import airflow; print(airflow.__version__)' 2>&1) || die "import airflow failed: $imported"
+    case "$imported" in
+        "$AIRFLOW_VERSION"|"$AIRFLOW_VERSION".*|"$AIRFLOW_VERSION"+*) ;;
+        *) die "The venv imports airflow $imported, not $AIRFLOW_VERSION" ;;
+    esac
+    airflow_say "Import check: airflow $imported in $AIRFLOW_VENV"
+
+    if "$py" -c 'import pytest_cov' >/dev/null 2>&1; then
+        cov=(--cov=airflow "--cov-report=xml:$results/coverage.xml")
+    fi
+
+    export AIRFLOW_HOME="$REMOTE_ROOT/airflow-home"
+    export AIRFLOW__CORE__LOAD_EXAMPLES=False
+    local xml_name="TEST-airflow-${AIRFLOW_VERSION}-${AIRFLOW_FLAVOR}-unit.xml"
+    airflow_say "Unit tests: pytest ${path_args[*]} --skip-db-tests (serial; DB-marked tests are skipped)"
+    set +e
+    (
+        cd "$src" && "$py" -m pytest "${path_args[@]}" --skip-db-tests -p no:cacheprovider -q \
+            --junitxml="$results/pytest-reports/$xml_name" "${cov[@]}"
+    ) 2>&1 | tee -a "$AIRFLOW_LOG"
+    rc=${PIPESTATUS[0]}
+    set -e
+
+    if [ "$AIRFLOW_FLAVOR" = "odp" ] && [ "$AIRFLOW_VERSION" = "3.2.2" ] && [ -d "$src/odp-airflow-ranger-auth-manager/tests" ]; then
+        airflow_say "Ranger authorization manager tests (odp-airflow-ranger-auth-manager/tests)"
+        set +e
+        (
+            cd "$src" && "$py" -m pytest odp-airflow-ranger-auth-manager/tests -p no:cacheprovider -q \
+                --junitxml="$results/pytest-reports/TEST-airflow-3.2.2-odp-ranger-auth.xml"
+        ) 2>&1 | tee -a "$AIRFLOW_LOG"
+        ranger_rc=${PIPESTATUS[0]}
+        set -e
+    fi
+
+    [ "$rc" = "0" ] || final_rc=$rc
+    if [ "$final_rc" = "0" ] && [ "$ranger_rc" != "0" ]; then
+        final_rc=$ranger_rc
+    fi
+    cat > "$results/not-run.txt" << EOF
+Not run by this pipeline: integration, system, and external-service tests
+(marked integration, system, backend, or quarantined; they need live services).
+Database-marked unit tests are skipped by --skip-db-tests.
+Unit paths: ${path_args[*]}
+EOF
+    printf '%s\n' "$final_rc" > "$results/build-exit-code"
+    airflow_say "Airflow test exit code: $final_rc (unit pytest $rc, ranger $ranger_rc)"
+    if [ "$final_rc" != "0" ]; then
+        exit "$final_rc"
+    fi
 }
 
 case "$PHASE" in
