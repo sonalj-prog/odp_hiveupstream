@@ -130,6 +130,15 @@ EOF
     grep -q '<version>4.1.0.3.3.6.6-SNAPSHOT</version>' "$pom" || die "qtest patch removed the module version"
     [ "$(grep -c '<version>4.1.0</version>' "$pom")" = "3" ] || die "qtest patch should rewrite three Guice versions"
     rm -f "$pom"
+    (PROJECT=jupyterhub-upstream-5-5-0; [ "$(jupyterhub_version)" = "5.5.0" ]) || die "jupyterhub_version should map 5-5-0 to 5.5.0"
+    (PROJECT=celeborn-upstream-0-6-2; maven_component_project) || die "Celeborn should be a Maven component"
+    (PROJECT=flink-upstream-2-2-1; maven_component_project) || die "Flink should be a Maven component"
+    (PROJECT=gravitino-upstream-1-3-0; gradle_component_project) || die "Gravitino should be a Gradle component"
+    (PROJECT=clickhouse-upstream-25-5-4-38; clickhouse_project) || die "ClickHouse should be the ClickHouse component"
+    if (PROJECT=airflow-odp-3-2-2; maven_component_project); then die "Airflow must not be a Maven component"; fi
+    if (PROJECT=gravitino-upstream-1-3-0; maven_component_project); then die "Gravitino must not be a Maven component"; fi
+    (COMPONENT_TEST_MODULES='flink-core,flink-runtime *'; component_tokens; [ "${#COMPONENT_TOKENS[@]}" = "3" ]) || die "component_tokens should split on spaces and commas"
+    (COMPONENT_TEST_MODULES=''; component_tokens; [ "${#COMPONENT_TOKENS[@]}" = "0" ]) || die "empty COMPONENT_TEST_MODULES should give no tokens"
     printf 'self-test-ok\n'
 }
 
@@ -383,6 +392,7 @@ export FORK_COUNT='$FORK_COUNT'
 export REQUIRED_JAVA_MAJOR='$REQUIRED_JAVA_MAJOR'
 export REQUIRED_MAVEN_VERSION='$REQUIRED_MAVEN_VERSION'
 export AIRFLOW_TEST_PATHS='${AIRFLOW_TEST_PATHS:-}'
+export COMPONENT_TEST_MODULES='${COMPONENT_TEST_MODULES:-}'
 if [ -f "\$REMOTE_ROOT/tools-env.sh" ]; then . "\$REMOTE_ROOT/tools-env.sh"; fi
 EOF
 }
@@ -404,6 +414,9 @@ require_local_env() {
     case "$PROJECT" in
         odp-upstream-hive|hive-upstream|pinot-odp|pinot-upstream|hbase-odp|hbase-upstream) ;;
         airflow-odp-2-8-3|airflow-upstream-2-8-3|airflow-odp-3-2-2|airflow-upstream-3-2-2) ;;
+        celeborn-upstream-0-6-2|celeborn-upstream-0-6-3|flink-upstream-1-19-1|flink-upstream-2-2-1) ;;
+        gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
+        jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
         *) die "Unknown PROJECT '$PROJECT'" ;;
     esac
     local paths_re='^[A-Za-z0-9._/ -]*$'
@@ -412,6 +425,16 @@ require_local_env() {
     case " $paths " in
         *" /"*|*..*) die "AIRFLOW_TEST_PATHS must be relative to the source root and must not contain .." ;;
     esac
+    local ctm="${COMPONENT_TEST_MODULES:-}"
+    local ctm_re='^[A-Za-z0-9._:,/*[:space:]-]*$'
+    [[ "$ctm" =~ $ctm_re ]] || die "COMPONENT_TEST_MODULES may contain only letters, digits, . _ : , / * - and spaces"
+    component_tokens
+    local tok
+    for tok in "${COMPONENT_TOKENS[@]+"${COMPONENT_TOKENS[@]}"}"; do
+        case "$tok" in
+            -*|*..*) die "COMPONENT_TEST_MODULES token '$tok' must not start with - or contain .." ;;
+        esac
+    done
 }
 
 scp_to() {
@@ -620,7 +643,16 @@ remote_bootstrap_tools() {
         airflow_bootstrap_tools
         return
     fi
-    : "${REQUIRED_JAVA_MAJOR:?}" "${REQUIRED_MAVEN_VERSION:?}"
+    if jupyterhub_project; then
+        jupyterhub_bootstrap_tools
+        return
+    fi
+    if clickhouse_project; then
+        clickhouse_bootstrap_tools
+        return
+    fi
+    # Gradle components (Gravitino) set no Maven version, so Maven is optional here.
+    : "${REQUIRED_JAVA_MAJOR:?}"
     local tools="$HOME/hive-ci-tools"
     local env_file="${REMOTE_ROOT:-$tools}/tools-env.sh"
     local java_home="" maven_bin="" git_bin=""
@@ -671,6 +703,9 @@ remote_bootstrap_tools() {
         "$java_home/bin/java" -version
     fi
 
+    if [ -z "${REQUIRED_MAVEN_VERSION:-}" ]; then
+        printf 'No Maven version is set for %s (Gradle build). Maven is not installed.\n' "$PROJECT"
+    else
     local mvn_version=""
     if command -v mvn >/dev/null 2>&1; then
         mvn_version=$(mvn -version 2>/dev/null | awk '/Apache Maven/ {print $3; exit}')
@@ -710,6 +745,7 @@ remote_bootstrap_tools() {
         mvn -version | head -n 1
         fi
     fi
+    fi
 
     if command -v git >/dev/null 2>&1; then
         printf 'Git already on PATH: %s\n' "$(git --version)"
@@ -732,7 +768,11 @@ remote_bootstrap_tools() {
     umask 077
     {
         printf 'export JAVA_HOME=%q\n' "$java_home"
-        printf 'export PATH=%q:%q:%q:"$PATH"\n' "$java_home/bin" "$maven_bin" "$git_bin"
+        if [ -n "$maven_bin" ]; then
+            printf 'export PATH=%q:%q:%q:"$PATH"\n' "$java_home/bin" "$maven_bin" "$git_bin"
+        else
+            printf 'export PATH=%q:%q:"$PATH"\n' "$java_home/bin" "$git_bin"
+        fi
     } > "$env_file"
     # shellcheck disable=SC1090
     . "$env_file"
@@ -745,7 +785,15 @@ remote_verify_tools() {
         airflow_verify_tools
         return
     fi
-    : "${REMOTE_ROOT:?}" "${REQUIRED_JAVA_MAJOR:?}" "${REQUIRED_MAVEN_VERSION:?}"
+    if jupyterhub_project; then
+        jupyterhub_verify_tools
+        return
+    fi
+    if clickhouse_project; then
+        clickhouse_verify_tools
+        return
+    fi
+    : "${REMOTE_ROOT:?}" "${REQUIRED_JAVA_MAJOR:?}"
     mkdir -p "$REMOTE_ROOT/results"
     local out="$REMOTE_ROOT/results/environment.properties"
     {
@@ -764,6 +812,7 @@ remote_verify_tools() {
     printf 'java_version=%s\n' "$java_version" >> "$out"
     [ "$major" = "$REQUIRED_JAVA_MAJOR" ] || die "Java ${REQUIRED_JAVA_MAJOR} is required. Found ${java_version}."
 
+    if [ -n "${REQUIRED_MAVEN_VERSION:-}" ]; then
     command -v mvn >/dev/null 2>&1 || die "mvn is not on PATH. Install Maven ${REQUIRED_MAVEN_VERSION}."
     mvn -version
     local maven_version maven_java maven_java_major
@@ -776,6 +825,7 @@ remote_verify_tools() {
     printf 'maven_java=%s\n' "$maven_java" >> "$out"
     [ "$maven_version" = "$REQUIRED_MAVEN_VERSION" ] || die "Maven ${REQUIRED_MAVEN_VERSION} is required. Found ${maven_version}."
     [ "$maven_java_major" = "$REQUIRED_JAVA_MAJOR" ] || die "Maven is running on Java ${maven_java}, not ${REQUIRED_JAVA_MAJOR}."
+    fi
 
     command -v git >/dev/null 2>&1 || die "git is not installed on the target"
     git --version
@@ -811,6 +861,9 @@ remote_checkout() {
         patch_odp_qtest_guice "$REMOTE_ROOT/source/itests/qtest/pom.xml"
         patch_odp_junit_platform "$REMOTE_ROOT/source/pom.xml"
         patch_odp_metastore_surefire "$REMOTE_ROOT/source"
+    fi
+    if clickhouse_project; then
+        clickhouse_submodules
     fi
 }
 
@@ -1095,6 +1148,22 @@ remote_build() {
     : "${REMOTE_ROOT:?}" "${FORK_COUNT:?}" "${PROJECT:?}"
     if airflow_project; then
         airflow_build
+        return
+    fi
+    if jupyterhub_project; then
+        jupyterhub_build
+        return
+    fi
+    if clickhouse_project; then
+        clickhouse_build
+        return
+    fi
+    if gradle_component_project; then
+        gravitino_build
+        return
+    fi
+    if maven_component_project; then
+        maven_component_build
         return
     fi
     [ -f "$REMOTE_ROOT/source/pom.xml" ] || die "Source was not checked out"
@@ -1774,6 +1843,490 @@ EOF
     airflow_say "Airflow test exit code: $final_rc (unit pytest $rc, ranger $ranger_rc)"
     if [ "$final_rc" != "0" ]; then
         exit "$final_rc"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Upstream components: Apache Celeborn, Apache Flink, Apache Gravitino,
+# JupyterHub, and ClickHouse. Each PROJECT is an upstream release tag. No ODP
+# fork is involved, and GIT_BRANCH does not change the tag.
+#   Celeborn, Flink (Maven)      JDK and Maven from the Jenkinsfile (remote_bootstrap_tools)
+#   Gravitino (Gradle)           JDK 17 from the Jenkinsfile; Gradle comes from the wrapper
+#   JupyterHub (Python, Node)    uv, Python 3.12, and Node.js 24 under ~/hive-ci-tools
+#   ClickHouse (CMake, C++)      clang 19+, cmake, ninja must already be on the SSH PATH
+# COMPONENT_TEST_MODULES selects what runs, and its meaning depends on the build
+# system: Maven modules, Gradle task paths, pytest paths, or gtest filters.
+# An empty value runs the default for the component.
+# ---------------------------------------------------------------------------
+NODE_VERSION="v24.22.3"
+NODE_SHA256_X86_64="4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb"
+NODE_SHA256_AARCH64="6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c"
+COMPONENT_TOKENS=()
+
+maven_component_project() {
+    case "${PROJECT:-}" in
+        celeborn-upstream-*|flink-upstream-*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+gradle_component_project() {
+    [ "${PROJECT:-}" = "gravitino-upstream-1-3-0" ]
+}
+
+jupyterhub_project() {
+    case "${PROJECT:-}" in
+        jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+clickhouse_project() {
+    [ "${PROJECT:-}" = "clickhouse-upstream-25-5-4-38" ]
+}
+
+# jupyterhub-upstream-5-5-0 -> 5.5.0
+jupyterhub_version() {
+    printf '%s' "${PROJECT#jupyterhub-upstream-}" | tr '-' '.'
+}
+
+# Splits COMPONENT_TEST_MODULES on spaces and commas into COMPONENT_TOKENS.
+component_tokens() {
+    local raw="${COMPONENT_TEST_MODULES:-}"
+    raw="${raw//,/ }"
+    COMPONENT_TOKENS=()
+    if [ -n "$raw" ]; then
+        read -r -a COMPONENT_TOKENS <<< "$raw"
+    fi
+}
+
+# Copies the JUnit XML that Maven (Surefire and Scalatest) and Gradle wrote under
+# the checkout into results/surefire-reports, keeping the module path.
+component_collect_reports() {
+    local src="$REMOTE_ROOT/source" dest="$REMOTE_ROOT/results/surefire-reports"
+    local file rel
+    mkdir -p "$dest"
+    [ -d "$src" ] || return 0
+    while IFS= read -r file; do
+        rel="${file#"$src"/}"
+        mkdir -p "$dest/$(dirname "$rel")"
+        cp "$file" "$dest/$rel"
+    done < <(find "$src" -type f -name 'TEST-*.xml' \( -path '*/target/surefire-reports/*' -o -path '*/target/test-reports/*' -o -path '*/build/test-results/test/*' \))
+}
+
+# Succeeds only when the reports in $1 contain at least one test case. A tool
+# that exits 0 without running a test is not a pass.
+component_count_tests() {
+    local dir="$1" count
+    count=$(find "$dir" -type f -name 'TEST-*.xml' -exec cat {} + 2>/dev/null | grep -o '<testcase' | wc -l | tr -d ' ' || true)
+    count="${count:-0}"
+    printf 'Test cases in reports under %s: %s\n' "$dir" "$count"
+    [ "$count" -gt 0 ]
+}
+
+# Maven components. Phase 1 installs without tests. Phase 2 runs the tests.
+# With a module selection, Phase 1 also builds the modules they depend on
+# (-am) so Phase 2 can run only the selected modules.
+maven_component_build() {
+    : "${REMOTE_ROOT:?}" "${REQUIRED_JAVA_MAJOR:?}" "${REQUIRED_MAVEN_VERSION:?}"
+    local results="$REMOTE_ROOT/results"
+    local log="$results/maven-build.log" mvn_rc=0 count_rc=0 modules=""
+    local -a common=()
+    mkdir -p "$results" "$HOME/.m2/hive-ci/$PROJECT"
+    component_tokens
+    if [ "${#COMPONENT_TOKENS[@]}" -eq 0 ]; then
+        case "$PROJECT" in
+            # The full Flink unit suite runs for many hours. The default is flink-core.
+            flink-upstream-*) COMPONENT_TOKENS=(flink-core) ;;
+        esac
+    fi
+    if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
+        modules=$(IFS=,; printf '%s' "${COMPONENT_TOKENS[*]}")
+    fi
+    common=(-B -ntp "-Dmaven.repo.local=$HOME/.m2/hive-ci/$PROJECT")
+    : > "$results/maven-command.txt"
+    export MAVEN_OPTS="${MAVEN_OPTS:--Xmx2g}"
+    printf 'Component %s with Maven %s on Java %s. Modules: %s\n' \
+        "$PROJECT" "$REQUIRED_MAVEN_VERSION" "$REQUIRED_JAVA_MAJOR" "${modules:-whole reactor}"
+    printf 'Phase 1: install without tests.\n'
+    if [ -n "$modules" ]; then
+        run_maven_phase "$log" truncate "${common[@]}" -pl "$modules" -am -DskipTests clean install
+    else
+        run_maven_phase "$log" truncate "${common[@]}" -DskipTests clean install
+    fi
+    printf 'Maven phase 1 exit code: %s\n' "$mvn_rc"
+    if [ "$mvn_rc" != "0" ]; then
+        printf 'Maven exit code: %s\n' "$mvn_rc"
+        exit "$mvn_rc"
+    fi
+    printf 'Phase 2: run the unit tests. Failures are reported by Allure, not by Maven.\n'
+    if [ -n "$modules" ]; then
+        run_maven_phase "$log" append "${common[@]}" -pl "$modules" \
+            -DskipTests=false -Dmaven.test.skip=false -Dmaven.test.failure.ignore=true --fail-at-end test
+    else
+        run_maven_phase "$log" append "${common[@]}" \
+            -DskipTests=false -Dmaven.test.skip=false -Dmaven.test.failure.ignore=true --fail-at-end test
+    fi
+    printf 'Maven exit code: %s\n' "$mvn_rc"
+    component_collect_reports
+    component_count_tests "$results/surefire-reports" || count_rc=1
+    if [ "$mvn_rc" != "0" ]; then
+        exit "$mvn_rc"
+    fi
+    if [ "$count_rc" != "0" ]; then
+        printf 'No unit test case was reported. The run is not a pass.\n'
+        exit 1
+    fi
+}
+
+# Gravitino (Gradle). The default is the test task on every module. Skipping
+# Docker and integration tests matches the project's own CI.
+gravitino_build() {
+    : "${REMOTE_ROOT:?}"
+    local src="$REMOTE_ROOT/source" results="$REMOTE_ROOT/results"
+    local log="$results/gradle-build.log" rc=0 count_rc=0
+    local -a tasks=() args=()
+    mkdir -p "$results"
+    component_tokens
+    if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
+        tasks=("${COMPONENT_TOKENS[@]}")
+    else
+        tasks=(test)
+    fi
+    args=(--no-daemon --console=plain --continue -PskipWeb=true -PskipITs -PskipDockerTests=true)
+    chmod +x "$src/gradlew" 2>/dev/null || true
+    printf './gradlew %s %s\n' "${args[*]}" "${tasks[*]}" > "$results/gradle-command.txt"
+    printf 'Gradle %s on Java %s\n' "${tasks[*]}" "${REQUIRED_JAVA_MAJOR:-unknown}"
+    set +e
+    (
+        cd "$src" && ./gradlew "${args[@]}" "${tasks[@]}"
+    ) 2>&1 | tee "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    component_collect_reports
+    component_count_tests "$results/surefire-reports" || count_rc=1
+    if [ "$rc" != "0" ]; then
+        exit "$rc"
+    fi
+    if [ "$count_rc" != "0" ]; then
+        printf 'No unit test case was reported. The run is not a pass.\n'
+        exit 1
+    fi
+}
+
+# Installs the pinned uv under $1/uv-<version> when it is missing. Sets PINNED_UV_DIR.
+install_pinned_uv() {
+    local tools="$1" arch triple expected archive actual
+    PINNED_UV_DIR="$tools/uv-${UV_VERSION}"
+    if [ -x "$PINNED_UV_DIR/uv" ]; then
+        printf 'uv %s already under %s\n' "$UV_VERSION" "$PINNED_UV_DIR"
+        return 0
+    fi
+    arch=$(uname -m)
+    case "$arch" in
+        x86_64) triple=x86_64-unknown-linux-gnu; expected=$UV_SHA256_X86_64 ;;
+        aarch64) triple=aarch64-unknown-linux-gnu; expected=$UV_SHA256_AARCH64 ;;
+        *) die "No uv build for architecture $arch" ;;
+    esac
+    printf 'Installing uv %s under %s\n' "$UV_VERSION" "$PINNED_UV_DIR"
+    mkdir -p "$PINNED_UV_DIR"
+    archive="$PINNED_UV_DIR/uv.tar.gz"
+    curl -fsSL --retry 5 --retry-delay 10 --retry-connrefused -o "$archive" \
+        "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${triple}.tar.gz" \
+        || die "Could not download uv ${UV_VERSION} from github.com. Allow outbound HTTPS to github.com."
+    actual=$(file_sha256 "$archive")
+    [ "$actual" = "$expected" ] || die "uv archive checksum mismatch; refusing to install"
+    tar -xzf "$archive" -C "$PINNED_UV_DIR" --strip-components=1
+    rm -f "$archive"
+    chmod 755 "$PINNED_UV_DIR/uv"
+}
+
+# Installs the pinned Node.js 24 under $1 when it is missing. Sets PINNED_NODE_BIN.
+install_pinned_node() {
+    local tools="$1" arch triple expected dir archive actual
+    arch=$(uname -m)
+    case "$arch" in
+        x86_64) triple=linux-x64; expected=$NODE_SHA256_X86_64 ;;
+        aarch64) triple=linux-arm64; expected=$NODE_SHA256_AARCH64 ;;
+        *) die "No Node.js build for architecture $arch" ;;
+    esac
+    dir="$tools/node-${NODE_VERSION}-${triple}"
+    if [ ! -x "$dir/bin/node" ]; then
+        command -v xz >/dev/null 2>&1 || die "xz is required on the target to unpack Node.js"
+        archive="$tools/node-${NODE_VERSION}-${triple}.tar.xz"
+        printf 'Installing Node.js %s under %s\n' "$NODE_VERSION" "$dir"
+        curl -fsSL --retry 5 --retry-delay 10 --retry-connrefused -o "$archive" \
+            "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-${triple}.tar.xz" \
+            || die "Could not download Node.js ${NODE_VERSION} from nodejs.org. Allow outbound HTTPS to nodejs.org."
+        actual=$(file_sha256 "$archive")
+        [ "$actual" = "$expected" ] || die "Node.js archive checksum mismatch; refusing to install"
+        rm -rf "$dir" && mkdir -p "$dir"
+        tar -xJf "$archive" -C "$dir" --strip-components=1
+        rm -f "$archive"
+    fi
+    PINNED_NODE_BIN="$dir/bin"
+}
+
+# Puts git on PATH (OS package or user build) and sets GIT_BIN_DIR.
+ensure_git_on_path() {
+    local tools="$1"
+    if command -v git >/dev/null 2>&1; then
+        printf 'Git already on PATH: %s\n' "$(git --version)"
+    else
+        printf 'Git is not installed. Trying the OS package, then a user-level Git under %s\n' "$tools"
+        if ! try_package_git; then
+            install_user_git "$tools"
+        fi
+        hash -r
+    fi
+    command -v git >/dev/null 2>&1 || die "git is still not on PATH"
+    GIT_BIN_DIR=$(dirname "$(abs_bin git)")
+}
+
+jupyterhub_bootstrap_tools() {
+    local tools="$HOME/hive-ci-tools"
+    local env_file="${REMOTE_ROOT:?}/tools-env.sh"
+    local py_version="3.12" node_bin=""
+    mkdir -p "$tools" "$REMOTE_ROOT/results"
+    exec 9>"$tools/.bootstrap.lock"
+    if command -v flock >/dev/null 2>&1; then
+        flock 9
+    fi
+    command -v curl >/dev/null 2>&1 || die "curl is required on the target to download uv, Python, and Node.js"
+    command -v tar >/dev/null 2>&1 || die "tar is required on the target"
+    ensure_git_on_path "$tools"
+    install_pinned_uv "$tools"
+    export UV_CACHE_DIR="$tools/uv-cache"
+    export UV_PYTHON_INSTALL_DIR="$tools/uv-python"
+    if ! "$PINNED_UV_DIR/uv" python find "$py_version" >/dev/null 2>&1; then
+        printf 'Python %s not found. Installing a managed build under %s\n' "$py_version" "$UV_PYTHON_INSTALL_DIR"
+        "$PINNED_UV_DIR/uv" python install "$py_version" \
+            || die "Could not install Python $py_version with uv. Allow outbound HTTPS to github.com."
+    fi
+    if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 \
+        && [ "$(node --version | cut -d. -f1)" = "v24" ]; then
+        printf 'Node.js already on PATH: %s\n' "$(node --version)"
+        node_bin=$(dirname "$(abs_bin node)")
+    else
+        install_pinned_node "$tools"
+        node_bin="$PINNED_NODE_BIN"
+    fi
+    if command -v flock >/dev/null 2>&1; then
+        flock -u 9
+    fi
+    exec 9>&-
+    umask 077
+    {
+        printf 'export UV_CACHE_DIR=%q\n' "$UV_CACHE_DIR"
+        printf 'export UV_PYTHON_INSTALL_DIR=%q\n' "$UV_PYTHON_INSTALL_DIR"
+        printf 'export PATH=%q:%q:%q:"$PATH"\n' "$PINNED_UV_DIR" "$node_bin" "$GIT_BIN_DIR"
+    } > "$env_file"
+    printf 'Tool bootstrap finished (uv, Python %s, Node.js, Git). Environment file: %s\n' "$py_version" "$env_file"
+}
+
+jupyterhub_verify_tools() {
+    local out="$REMOTE_ROOT/results/environment.properties"
+    local py_bin py_version node_version
+    mkdir -p "$REMOTE_ROOT/results"
+    {
+        printf 'hostname=%s\n' "$(hostname)"
+        printf 'cluster_ip=%s\n' "$CLUSTER_IP"
+        printf 'os=%s\n' "$OS"
+        printf 'project=%s\n' "$PROJECT"
+    } > "$out"
+    command -v uv >/dev/null 2>&1 || die "uv is not on PATH. The tools stage did not finish."
+    py_bin=$(uv python find 3.12) || die "Python 3.12 is not available to uv"
+    py_version=$("$py_bin" --version 2>&1 | awk '{print $2}')
+    case "$py_version" in
+        3.12.*) ;;
+        *) die "Python 3.12 is required. uv found $py_version at $py_bin" ;;
+    esac
+    command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || die "Node.js 24 and npm are required on PATH"
+    node_version=$(node --version)
+    case "$node_version" in
+        v24.*) ;;
+        *) die "Node.js 24 is required. Found $node_version." ;;
+    esac
+    command -v git >/dev/null 2>&1 || die "git is not installed on the target"
+    {
+        printf 'uv_version=%s\n' "$(uv --version | awk '{print $2}')"
+        printf 'python_bin=%s\n' "$py_bin"
+        printf 'python_version=%s\n' "$py_version"
+        printf 'node_version=%s\n' "$node_version"
+        printf 'git_version=%s\n' "$(git --version | awk '{print $3}')"
+    } >> "$out"
+    printf 'Tools accepted: uv, Python %s, Node.js %s, Git\n' "$py_version" "$node_version"
+}
+
+# JupyterHub unit tests (pytest jupyterhub/tests). The JupyterHub test extra is
+# installed editable, and configurable-http-proxy is installed for the proxy tests.
+# Browser tests (playwright) are not run.
+jupyterhub_build() {
+    : "${REMOTE_ROOT:?}"
+    local version src results venv py log rc=0 count_rc=0 found xml
+    local -a targets=()
+    version=$(jupyterhub_version)
+    src="$REMOTE_ROOT/source"
+    results="$REMOTE_ROOT/results"
+    venv="$REMOTE_ROOT/venv-jupyterhub-${version}"
+    py="$venv/bin/python"
+    log="$results/jupyterhub-build.log"
+    xml="$results/pytest-reports/TEST-jupyterhub-${version}-unit.xml"
+    mkdir -p "$results/pytest-reports"
+    : > "$log"
+    [ -f "$src/pyproject.toml" ] || die "Source was not checked out"
+    found=$(awk -F'"' '/^__version__ *=/ {print $2; exit}' "$src/jupyterhub/_version.py" 2>/dev/null || true)
+    [ "$found" = "$version" ] || die "The checkout reports JupyterHub '$found', not $version. Check the tag."
+    component_tokens
+    if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
+        targets=("${COMPONENT_TOKENS[@]}")
+    else
+        targets=(jupyterhub/tests)
+    fi
+    printf 'JupyterHub %s on Python 3.12. Test paths: %s\n' "$version" "${targets[*]}" | tee -a "$log"
+    rm -rf "$venv"
+    uv venv --python 3.12 "$venv" 2>&1 | tee -a "$log"
+    uv pip install --python "$py" -e "${src}[test]" 2>&1 | tee -a "$log"
+    export PATH="$venv/bin:$PATH"
+    (cd "$src" && npm install) 2>&1 | tee -a "$log"
+    npm install --prefix "$REMOTE_ROOT/node-tools" configurable-http-proxy 2>&1 | tee -a "$log"
+    export PATH="$REMOTE_ROOT/node-tools/node_modules/.bin:$PATH"
+    command -v configurable-http-proxy >/dev/null 2>&1 || die "configurable-http-proxy was not installed"
+    set +e
+    (
+        cd "$src" && "$py" -m pytest "${targets[@]}" -p no:cacheprovider -q --junitxml="$xml"
+    ) 2>&1 | tee -a "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    component_count_tests "$results/pytest-reports" || count_rc=1
+    if [ "$rc" != "0" ]; then
+        exit "$rc"
+    fi
+    if [ "$count_rc" != "0" ]; then
+        printf 'No unit test case was reported. The run is not a pass.\n'
+        exit 1
+    fi
+}
+
+# ClickHouse does not install its toolchain. The checks below fail early,
+# with a list of what is missing, when the target lacks it.
+clickhouse_find_clang() {
+    local c major
+    CH_CC=""
+    CH_CXX=""
+    for c in clang-19 clang; do
+        if command -v "$c" >/dev/null 2>&1; then
+            major=$("$c" --version 2>/dev/null | sed -n 's/.*version \([0-9][0-9]*\).*/\1/p' | head -n 1)
+            if [ -n "$major" ] && [ "$major" -ge 19 ]; then
+                CH_CC="$c"
+                CH_CXX="${c/clang/clang++}"
+                return 0
+            fi
+        fi
+    done
+    return 1
+}
+
+clickhouse_check_tools() {
+    local missing="" t
+    for t in cmake ninja python3 git nasm yasm gawk; do
+        command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+    done
+    [ -z "$missing" ] || die "ClickHouse needs these tools on the SSH PATH:${missing}. Install them with the OS package manager. The pipeline does not install them."
+    clickhouse_find_clang || die "ClickHouse needs clang 19 or newer on the SSH PATH (clang-19 or clang). GCC is not supported."
+}
+
+clickhouse_bootstrap_tools() {
+    local tools="$HOME/hive-ci-tools"
+    mkdir -p "$tools" "$REMOTE_ROOT/results"
+    ensure_git_on_path "$tools"
+    clickhouse_check_tools
+    umask 077
+    printf 'export PATH=%q:"$PATH"\n' "$GIT_BIN_DIR" > "${REMOTE_ROOT:?}/tools-env.sh"
+    printf 'Tool check finished. C++ compiler: %s\n' "$CH_CXX"
+}
+
+clickhouse_verify_tools() {
+    local out="$REMOTE_ROOT/results/environment.properties"
+    mkdir -p "$REMOTE_ROOT/results"
+    {
+        printf 'hostname=%s\n' "$(hostname)"
+        printf 'cluster_ip=%s\n' "$CLUSTER_IP"
+        printf 'os=%s\n' "$OS"
+        printf 'project=%s\n' "$PROJECT"
+    } > "$out"
+    clickhouse_check_tools
+    {
+        printf 'cmake_version=%s\n' "$(cmake --version | head -n 1 | awk '{print $3}')"
+        printf 'ninja_version=%s\n' "$(ninja --version)"
+        printf 'cxx_compiler=%s\n' "$("$CH_CXX" --version | head -n 1)"
+        printf 'git_version=%s\n' "$(git --version | awk '{print $3}')"
+    } >> "$out"
+    printf 'Tools accepted: cmake, ninja, %s, git\n' "$CH_CXX"
+}
+
+# ClickHouse's submodules are needed for the build (124 at this tag). A shallow
+# clone of the main repository does not include them.
+clickhouse_submodules() {
+    local attempt
+    for attempt in 1 2; do
+        if git -C "$REMOTE_ROOT/source" submodule update --init --recursive --depth 1 --jobs 8; then
+            return 0
+        fi
+        printf 'git submodule update failed (attempt %s)\n' "$attempt"
+        sleep 5
+    done
+    die "ClickHouse submodules did not download. The build needs every submodule."
+}
+
+# Builds the unit test binary unit_tests_dbms (Google Test) and runs it.
+# COMPONENT_TEST_MODULES, when set, is a gtest filter (for example DB::*). Its
+# tokens are joined with ':' as gtest expects.
+clickhouse_build() {
+    : "${REMOTE_ROOT:?}"
+    local src="$REMOTE_ROOT/source" build="$REMOTE_ROOT/build-clickhouse"
+    local results="$REMOTE_ROOT/results"
+    local log="$results/clickhouse-build.log" rc=0 count_rc=0 bin filter="" xml
+    local -a gargs=()
+    mkdir -p "$results/surefire-reports"
+    clickhouse_check_tools
+    component_tokens
+    if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
+        filter=$(IFS=:; printf '%s' "${COMPONENT_TOKENS[*]}")
+    fi
+    printf 'ClickHouse %s with %s. Target: unit_tests_dbms. gtest filter: %s\n' \
+        "$PROJECT" "$CH_CXX" "${filter:-none}" | tee "$log"
+    set +e
+    (
+        cmake -S "$src" -B "$build" -G Ninja \
+            -DCMAKE_C_COMPILER="$CH_CC" -DCMAKE_CXX_COMPILER="$CH_CXX" -DENABLE_TESTS=1 &&
+        cmake --build "$build" --target unit_tests_dbms -j "$(nproc)"
+    ) 2>&1 | tee -a "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    if [ "$rc" != "0" ]; then
+        exit "$rc"
+    fi
+    bin=$(find "$build" -type f -name unit_tests_dbms -perm -u+x | head -n 1)
+    [ -n "$bin" ] || die "unit_tests_dbms was not built"
+    xml="$results/surefire-reports/TEST-clickhouse-${PROJECT}-unit_tests_dbms.xml"
+    gargs=("--gtest_output=xml:$xml")
+    if [ -n "$filter" ]; then
+        gargs+=("--gtest_filter=$filter")
+    fi
+    set +e
+    (
+        cd "$src" && "$bin" "${gargs[@]}"
+    ) 2>&1 | tee -a "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    component_count_tests "$results/surefire-reports" || count_rc=1
+    if [ "$rc" != "0" ]; then
+        exit "$rc"
+    fi
+    if [ "$count_rc" != "0" ]; then
+        printf 'No unit test case was reported. The run is not a pass.\n'
+        exit 1
     fi
 }
 

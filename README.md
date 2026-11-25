@@ -22,6 +22,14 @@ Each component has its own checkbox. Check one or more, and each gets the Java a
 | `AIRFLOW_ODP_3_2_2` | `https://github.com/acceldata-io/airflow.git` | `ODP-main-3.2.2` | - | - |
 | `AIRFLOW_UPSTREAM_2_8_3` | `https://github.com/apache/airflow.git` | tag `2.8.3` | - | - |
 | `AIRFLOW_UPSTREAM_3_2_2` | `https://github.com/apache/airflow.git` | tag `3.2.2` | - | - |
+| `CELEBORN_UPSTREAM_0_6_2` | `https://github.com/apache/celeborn.git` | tag `v0.6.2` | 8 | 3.9.9 |
+| `CELEBORN_UPSTREAM_0_6_3` | `https://github.com/apache/celeborn.git` | tag `v0.6.3` | 8 | 3.9.9 |
+| `CLICKHOUSE_UPSTREAM_25_5_4_38` | `https://github.com/ClickHouse/ClickHouse.git` | tag `v25.5.4.38-stable` | - | - (CMake, clang 19+) |
+| `FLINK_UPSTREAM_1_19_1` | `https://github.com/apache/flink.git` | tag `release-1.19.1` | 8 | 3.8.6 |
+| `FLINK_UPSTREAM_2_2_1` | `https://github.com/apache/flink.git` | tag `release-2.2.1` | 17 | 3.8.6 |
+| `GRAVITINO_UPSTREAM_1_3_0` | `https://github.com/apache/gravitino.git` | tag `v1.3.0` | 17 | - (Gradle wrapper) |
+| `JUPYTERHUB_UPSTREAM_5_2_1` | `https://github.com/jupyterhub/jupyterhub.git` | tag `5.2.1` | - | - (Python 3.12, Node.js 24) |
+| `JUPYTERHUB_UPSTREAM_5_5_0` | `https://github.com/jupyterhub/jupyterhub.git` | tag `5.5.0` | - | - (Python 3.12, Node.js 24) |
 
 For the Pinot components the Java and Maven versions are read from `jdk.version` and `maven.version` in the `pom.xml` of the branch that is checked out, so a different branch brings its own toolchain.
 
