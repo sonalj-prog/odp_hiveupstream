@@ -1944,6 +1944,14 @@ maven_component_build() {
         modules=$(IFS=,; printf '%s' "${COMPONENT_TOKENS[*]}")
     fi
     common=(-B -ntp "-Dmaven.repo.local=$HOME/.m2/hive-ci/$PROJECT")
+    # Maven Central rate-limits this host's IP, and Celeborn loads a build
+    # extension from central before any module is read. Route central through
+    # the Acceldata mirror, as the HBase build does. The settings file is per
+    # run, so the host's own ~/.m2/settings.xml is not changed.
+    local settings="$REMOTE_ROOT/component-settings.xml"
+    write_central_mirror_settings "$settings"
+    common+=(--settings="$settings")
+    printf 'Maven Central is served by https://repo1.acceldata.dev/repository/odp-central/ for this run.\n'
     : > "$results/maven-command.txt"
     export MAVEN_OPTS="${MAVEN_OPTS:--Xmx2g}"
     printf 'Component %s with Maven %s on Java %s. Modules: %s\n' \
