@@ -1329,6 +1329,10 @@ remote_pack() {
 # ---------------------------------------------------------------------------
 UV_VERSION="${UV_VERSION:-0.13.9}"
 UV_SHA256_X86_64="a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5"
+# LLVM 19 (clang 19) for ClickHouse. The official x86_64 Linux build is the full
+# LLVM tree (about 1.6 GB). The hash was computed from the release asset.
+LLVM_VERSION="19.1.7"
+LLVM_SHA256_X86_64="4a5ec53951a584ed36f80240f6fbf8fdd46b4cf6c7ee87cc2d5018dc37caf679"
 UV_SHA256_AARCH64="0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d"
 
 airflow_project() {
@@ -2246,13 +2250,51 @@ clickhouse_check_tools() {
     clickhouse_find_clang || die "ClickHouse needs clang 19 or newer on the SSH PATH (clang-19 or clang). GCC is not supported."
 }
 
+# Downloads LLVM 19 (clang 19) under $1 when no clang 19 is on the PATH. The
+# archive is checked against the pinned SHA-256 before it is unpacked. Sets
+# PINNED_LLVM_BIN to the bin directory.
+install_pinned_clang() {
+    local tools="$1" arch archive actual dir avail_kb
+    dir="$tools/llvm-${LLVM_VERSION}"
+    PINNED_LLVM_BIN="$dir/bin"
+    if [ -x "$PINNED_LLVM_BIN/clang-19" ]; then
+        printf 'LLVM %s already under %s\n' "$LLVM_VERSION" "$dir"
+        return 0
+    fi
+    arch=$(uname -m)
+    [ "$arch" = "x86_64" ] || die "The pinned clang 19 download is for x86_64 only. This host is $arch. Install clang 19 on the target."
+    command -v xz >/dev/null 2>&1 || die "xz is needed to unpack LLVM ${LLVM_VERSION}. Install xz on the target."
+    mkdir -p "$tools"
+    avail_kb=$(df -Pk "$tools" | awk 'NR==2 {print $4}')
+    [ "${avail_kb:-0}" -ge 9437184 ] || die "LLVM ${LLVM_VERSION} needs about 9 GB free under $tools. Free space or point HOME at a larger disk."
+    printf 'Installing LLVM %s (clang 19) under %s. The download is about 1.6 GB and is kept for later runs.\n' "$LLVM_VERSION" "$dir"
+    archive="$tools/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz"
+    curl -fsSL --retry 5 --retry-delay 10 --retry-connrefused -o "$archive" \
+        "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz" \
+        || die "Could not download LLVM ${LLVM_VERSION} from github.com. Allow outbound HTTPS to github.com."
+    actual=$(file_sha256 "$archive")
+    [ "$actual" = "$LLVM_SHA256_X86_64" ] || die "LLVM archive checksum mismatch; refusing to install"
+    mkdir -p "$dir"
+    tar -xJf "$archive" -C "$dir" --strip-components=1 || die "Could not unpack LLVM ${LLVM_VERSION}"
+    rm -f "$archive"
+    [ -x "$PINNED_LLVM_BIN/clang-19" ] || die "LLVM was unpacked, but clang-19 is missing from $PINNED_LLVM_BIN"
+}
+
 clickhouse_bootstrap_tools() {
     local tools="$HOME/hive-ci-tools"
     mkdir -p "$tools" "$REMOTE_ROOT/results"
     ensure_git_on_path "$tools"
+    if ! clickhouse_find_clang; then
+        install_pinned_clang "$tools"
+        export PATH="$PINNED_LLVM_BIN:$PATH"
+    fi
     clickhouse_check_tools
     umask 077
-    printf 'export PATH=%q:"$PATH"\n' "$GIT_BIN_DIR" > "${REMOTE_ROOT:?}/tools-env.sh"
+    if [ -n "${PINNED_LLVM_BIN:-}" ]; then
+        printf 'export PATH=%q:%q:"$PATH"\n' "$PINNED_LLVM_BIN" "$GIT_BIN_DIR" > "${REMOTE_ROOT:?}/tools-env.sh"
+    else
+        printf 'export PATH=%q:"$PATH"\n' "$GIT_BIN_DIR" > "${REMOTE_ROOT:?}/tools-env.sh"
+    fi
     printf 'Tool check finished. C++ compiler: %s\n' "$CH_CXX"
 }
 
