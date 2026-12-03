@@ -2183,7 +2183,9 @@ jupyterhub_build() {
     mkdir -p "$results/pytest-reports"
     : > "$log"
     [ -f "$src/pyproject.toml" ] || die "Source was not checked out"
-    found=$(awk -F'"' '/^__version__ *=/ {print $2; exit}' "$src/jupyterhub/_version.py" 2>/dev/null || true)
+    # JupyterHub computes __version__ from version_info in _version.py, so that
+    # file has no literal version. The version under [project] in pyproject.toml is the literal one.
+    found=$(awk -F'"' '/^\[project\]/ {p=1; next} /^\[/ {p=0} p && /^version *= *"/ {print $2; exit}' "$src/pyproject.toml" 2>/dev/null || true)
     [ "$found" = "$version" ] || die "The checkout reports JupyterHub '$found', not $version. Check the tag."
     component_tokens
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
