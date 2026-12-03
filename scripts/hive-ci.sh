@@ -2248,11 +2248,14 @@ clickhouse_check_tools() {
     done
     [ -z "$missing" ] || die "ClickHouse needs these tools on the SSH PATH:${missing}. Install them with the OS package manager. The pipeline does not install them."
     if ! clickhouse_find_clang; then
-        local hint="" cl19
+        local hint="" cl19 out libs
         cl19=$(command -v clang-19 2>/dev/null || true)
         if [ -n "$cl19" ]; then
-            hint=" clang-19 at $cl19 reports: $("$cl19" --version 2>&1 | head -n 2 | tr '\n' ' ')"
-            hint="$hint Missing libraries: $(ldd "$cl19" 2>/dev/null | grep 'not found' | tr '\n' ' ')"
+            # Every substitution ends in "|| true": the script runs with set -e, and
+            # a grep with no match must not end the run before die prints the message.
+            out=$("$cl19" --version 2>&1 | head -n 2 | tr '\n' ' ' || true)
+            libs=$(ldd "$cl19" 2>&1 | grep 'not found' | tr '\n' ' ' || true)
+            hint=" clang-19 at ${cl19} reports: ${out} Missing libraries: ${libs:-none}"
         fi
         die "ClickHouse needs clang 19 or newer on the SSH PATH (clang-19 or clang). GCC is not supported.${hint}"
     fi
