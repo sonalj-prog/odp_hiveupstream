@@ -2247,7 +2247,15 @@ clickhouse_check_tools() {
         command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
     done
     [ -z "$missing" ] || die "ClickHouse needs these tools on the SSH PATH:${missing}. Install them with the OS package manager. The pipeline does not install them."
-    clickhouse_find_clang || die "ClickHouse needs clang 19 or newer on the SSH PATH (clang-19 or clang). GCC is not supported."
+    if ! clickhouse_find_clang; then
+        local hint="" cl19
+        cl19=$(command -v clang-19 2>/dev/null || true)
+        if [ -n "$cl19" ]; then
+            hint=" clang-19 at $cl19 reports: $("$cl19" --version 2>&1 | head -n 2 | tr '\n' ' ')"
+            hint="$hint Missing libraries: $(ldd "$cl19" 2>/dev/null | grep 'not found' | tr '\n' ' ')"
+        fi
+        die "ClickHouse needs clang 19 or newer on the SSH PATH (clang-19 or clang). GCC is not supported.${hint}"
+    fi
 }
 
 # Downloads LLVM 19 (clang 19) under $1 when no clang 19 is on the PATH. The
@@ -2278,6 +2286,14 @@ install_pinned_clang() {
     tar -xJf "$archive" -C "$dir" --strip-components=1 || die "Could not unpack LLVM ${LLVM_VERSION}"
     rm -f "$archive"
     [ -x "$PINNED_LLVM_BIN/clang-19" ] || die "LLVM was unpacked, but clang-19 is missing from $PINNED_LLVM_BIN"
+    # Run the compiler now, so a loader error (for example a missing shared library)
+    # is reported with its text instead of a generic message later.
+    local probe missing
+    if ! probe=$("$PINNED_LLVM_BIN/clang-19" --version 2>&1); then
+        missing=$(ldd "$PINNED_LLVM_BIN/clang-19" 2>/dev/null | grep 'not found' || true)
+        die "LLVM was unpacked, but clang-19 does not run on this host: $(printf '%s' "$probe" | head -n 2) ${missing:+Missing libraries: $missing}"
+    fi
+    printf 'clang-19 runs: %s\n' "$(printf '%s' "$probe" | head -n 1)"
 }
 
 clickhouse_bootstrap_tools() {
