@@ -1329,10 +1329,12 @@ remote_pack() {
 # ---------------------------------------------------------------------------
 UV_VERSION="${UV_VERSION:-0.13.9}"
 UV_SHA256_X86_64="a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5"
-# LLVM 19 (clang 19) for ClickHouse. The official x86_64 Linux build is the full
-# LLVM tree (about 1.6 GB). The hash was computed from the release asset.
-LLVM_VERSION="19.1.7"
-LLVM_SHA256_X86_64="4a5ec53951a584ed36f80240f6fbf8fdd46b4cf6c7ee87cc2d5018dc37caf679"
+# clang 19 for ClickHouse, from conda-forge. The official LLVM 19.1.7 x86_64 Linux
+# build needs GLIBC_2.29 and GLIBCXX_3.4.26, and RHEL 8 has glibc 2.28, so it does
+# not run there. conda-forge builds target an old glibc. micromamba is pinned by SHA-256.
+CLANG_VERSION="19.1.7"
+MICROMAMBA_VERSION="2.10.0-0"
+MICROMAMBA_SHA256_X86_64="701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd"
 UV_SHA256_AARCH64="0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d"
 
 airflow_project() {
@@ -2261,40 +2263,41 @@ clickhouse_check_tools() {
     fi
 }
 
-# Downloads LLVM 19 (clang 19) under $1 when no clang 19 is on the PATH. The
-# archive is checked against the pinned SHA-256 before it is unpacked. Sets
-# PINNED_LLVM_BIN to the bin directory.
+# Installs clang 19 from conda-forge under $1 when no clang 19 is on the PATH.
+# micromamba is downloaded and checked against its pinned SHA-256 first. Sets
+# PINNED_LLVM_BIN to the environment's bin directory.
 install_pinned_clang() {
-    local tools="$1" arch archive actual dir avail_kb
-    dir="$tools/llvm-${LLVM_VERSION}"
-    PINNED_LLVM_BIN="$dir/bin"
-    if [ -x "$PINNED_LLVM_BIN/clang-19" ]; then
-        printf 'LLVM %s already under %s\n' "$LLVM_VERSION" "$dir"
-        return 0
-    fi
+    local tools="$1" arch mm mm_part actual env avail_kb probe missing
+    env="$tools/clang-${CLANG_VERSION}-env"
+    PINNED_LLVM_BIN="$env/bin"
     arch=$(uname -m)
-    [ "$arch" = "x86_64" ] || die "The pinned clang 19 download is for x86_64 only. This host is $arch. Install clang 19 on the target."
-    command -v xz >/dev/null 2>&1 || die "xz is needed to unpack LLVM ${LLVM_VERSION}. Install xz on the target."
+    [ "$arch" = "x86_64" ] || die "The pinned clang 19 install is for x86_64 only. This host is $arch. Install clang 19 on the target."
     mkdir -p "$tools"
-    avail_kb=$(df -Pk "$tools" | awk 'NR==2 {print $4}')
-    [ "${avail_kb:-0}" -ge 9437184 ] || die "LLVM ${LLVM_VERSION} needs about 9 GB free under $tools. Free space or point HOME at a larger disk."
-    printf 'Installing LLVM %s (clang 19) under %s. The download is about 1.6 GB and is kept for later runs.\n' "$LLVM_VERSION" "$dir"
-    archive="$tools/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz"
-    curl -fsSL --retry 5 --retry-delay 10 --retry-connrefused -o "$archive" \
-        "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.xz" \
-        || die "Could not download LLVM ${LLVM_VERSION} from github.com. Allow outbound HTTPS to github.com."
-    actual=$(file_sha256 "$archive")
-    [ "$actual" = "$LLVM_SHA256_X86_64" ] || die "LLVM archive checksum mismatch; refusing to install"
-    mkdir -p "$dir"
-    tar -xJf "$archive" -C "$dir" --strip-components=1 || die "Could not unpack LLVM ${LLVM_VERSION}"
-    rm -f "$archive"
-    [ -x "$PINNED_LLVM_BIN/clang-19" ] || die "LLVM was unpacked, but clang-19 is missing from $PINNED_LLVM_BIN"
+    if [ ! -x "$PINNED_LLVM_BIN/clang-19" ] || [ ! -x "$PINNED_LLVM_BIN/clang++" ]; then
+        avail_kb=$(df -Pk "$tools" | awk 'NR==2 {print $4}')
+        [ "${avail_kb:-0}" -ge 3145728 ] || die "clang ${CLANG_VERSION} needs about 3 GB free under $tools. Free space or point HOME at a larger disk."
+        mm="$tools/micromamba-${MICROMAMBA_VERSION}"
+        if [ ! -x "$mm" ]; then
+            mm_part="$mm.part"
+            curl -fsSL --retry 5 --retry-delay 10 --retry-connrefused -o "$mm_part" \
+                "https://github.com/mamba-org/micromamba-releases/releases/download/${MICROMAMBA_VERSION}/micromamba-linux-64" \
+                || die "Could not download micromamba ${MICROMAMBA_VERSION} from github.com. Allow outbound HTTPS to github.com."
+            actual=$(file_sha256 "$mm_part")
+            [ "$actual" = "$MICROMAMBA_SHA256_X86_64" ] || die "micromamba checksum mismatch; refusing to run it"
+            chmod 755 "$mm_part"
+            mv "$mm_part" "$mm"
+        fi
+        printf 'Installing clang %s from conda-forge under %s. This takes a few minutes on the first run.\n' "$CLANG_VERSION" "$env"
+        "$mm" create -y -q -r "$tools/mamba" -p "$env" -c conda-forge --override-channels \
+            "clang=${CLANG_VERSION}" "clangxx=${CLANG_VERSION}" \
+            || die "micromamba could not create the clang ${CLANG_VERSION} environment. See the log above."
+    fi
+    [ -x "$PINNED_LLVM_BIN/clang-19" ] || die "The clang environment has no clang-19 in $PINNED_LLVM_BIN"
     # Run the compiler now, so a loader error (for example a missing shared library)
     # is reported with its text instead of a generic message later.
-    local probe missing
     if ! probe=$("$PINNED_LLVM_BIN/clang-19" --version 2>&1); then
         missing=$(ldd "$PINNED_LLVM_BIN/clang-19" 2>/dev/null | grep 'not found' || true)
-        die "LLVM was unpacked, but clang-19 does not run on this host: $(printf '%s' "$probe" | head -n 2) ${missing:+Missing libraries: $missing}"
+        die "The clang environment was created, but clang-19 does not run on this host: $(printf '%s' "$probe" | head -n 2) ${missing:+Missing libraries: $missing}"
     fi
     printf 'clang-19 runs: %s\n' "$(printf '%s' "$probe" | head -n 1)"
 }
