@@ -2267,13 +2267,13 @@ clickhouse_check_tools() {
 # micromamba is downloaded and checked against its pinned SHA-256 first. Sets
 # PINNED_LLVM_BIN to the environment's bin directory.
 install_pinned_clang() {
-    local tools="$1" arch mm mm_part actual env avail_kb probe missing
+    local tools="$1" arch mm mm_part actual env avail_kb probe missing verb
     env="$tools/clang-${CLANG_VERSION}-env"
     PINNED_LLVM_BIN="$env/bin"
     arch=$(uname -m)
     [ "$arch" = "x86_64" ] || die "The pinned clang 19 install is for x86_64 only. This host is $arch. Install clang 19 on the target."
     mkdir -p "$tools"
-    if [ ! -x "$PINNED_LLVM_BIN/clang-19" ] || [ ! -x "$PINNED_LLVM_BIN/clang++" ]; then
+    if [ ! -x "$PINNED_LLVM_BIN/clang-19" ] || [ ! -x "$PINNED_LLVM_BIN/clang++" ] || [ ! -x "$PINNED_LLVM_BIN/ld.lld" ]; then
         avail_kb=$(df -Pk "$tools" | awk 'NR==2 {print $4}')
         [ "${avail_kb:-0}" -ge 3145728 ] || die "clang ${CLANG_VERSION} needs about 3 GB free under $tools. Free space or point HOME at a larger disk."
         mm="$tools/micromamba-${MICROMAMBA_VERSION}"
@@ -2287,12 +2287,20 @@ install_pinned_clang() {
             chmod 755 "$mm_part"
             mv "$mm_part" "$mm"
         fi
-        printf 'Installing clang %s from conda-forge under %s. This takes a few minutes on the first run.\n' "$CLANG_VERSION" "$env"
-        "$mm" create -y -q -r "$tools/mamba" -p "$env" -c conda-forge --override-channels \
-            "clang=${CLANG_VERSION}" "clangxx=${CLANG_VERSION}" \
-            || die "micromamba could not create the clang ${CLANG_VERSION} environment. See the log above."
+        # ClickHouse links with LLVM's LLD and looks for ld.lld on the PATH, so lld is
+        # part of the environment. An environment from an earlier run gets lld added.
+        printf 'Installing clang %s and lld from conda-forge under %s. This takes a few minutes on the first run.\n' "$CLANG_VERSION" "$env"
+        if [ -d "$env/conda-meta" ]; then
+            verb=install
+        else
+            verb=create
+        fi
+        "$mm" "$verb" -y -q -r "$tools/mamba" -p "$env" -c conda-forge --override-channels \
+            "clang=${CLANG_VERSION}" "clangxx=${CLANG_VERSION}" "lld=${CLANG_VERSION}" \
+            || die "micromamba could not set up the clang ${CLANG_VERSION} environment. See the log above."
     fi
     [ -x "$PINNED_LLVM_BIN/clang-19" ] || die "The clang environment has no clang-19 in $PINNED_LLVM_BIN"
+    [ -x "$PINNED_LLVM_BIN/ld.lld" ] || die "The clang environment has no ld.lld in $PINNED_LLVM_BIN"
     # Run the compiler now, so a loader error (for example a missing shared library)
     # is reported with its text instead of a generic message later.
     if ! probe=$("$PINNED_LLVM_BIN/clang-19" --version 2>&1); then
