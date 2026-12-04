@@ -2371,6 +2371,9 @@ clickhouse_build() {
     local log="$results/clickhouse-build.log" rc=0 count_rc=0 bin filter="" xml
     local -a gargs=()
     mkdir -p "$results/surefire-reports"
+    # Written first, so a failure before gtest finishes is reported as a failed build,
+    # not as BUILD_NOT_RUN. Replaced below with the real gtest exit code.
+    printf '1\n' > "$results/build-exit-code"
     clickhouse_check_tools
     component_tokens
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
@@ -2403,6 +2406,7 @@ clickhouse_build() {
     ) 2>&1 | tee -a "$log"
     rc=${PIPESTATUS[0]}
     set -e
+    printf '%s\n' "$rc" > "$results/build-exit-code"
     component_count_tests "$results/surefire-reports" || count_rc=1
     if [ "$rc" != "0" ]; then
         exit "$rc"
