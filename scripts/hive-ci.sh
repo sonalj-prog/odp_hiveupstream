@@ -2381,7 +2381,8 @@ clickhouse_build() {
     set +e
     (
         cmake -S "$src" -B "$build" -G Ninja \
-            -DCMAKE_C_COMPILER="$CH_CC" -DCMAKE_CXX_COMPILER="$CH_CXX" -DENABLE_TESTS=1 &&
+            -DCMAKE_C_COMPILER="$CH_CC" -DCMAKE_CXX_COMPILER="$CH_CXX" -DENABLE_TESTS=1 \
+            -DCOMPILER_CACHE=disabled &&
         cmake --build "$build" --target unit_tests_dbms -j "$(nproc)"
     ) 2>&1 | tee -a "$log"
     rc=${PIPESTATUS[0]}
