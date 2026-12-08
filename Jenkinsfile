@@ -224,7 +224,7 @@ pipeline {
                         sh "chmod 600 '${keyFile}'"
                         for (def item : selected) {
                             stage("${item.label} ${flavor}") {
-                                withCredentials([string(credentialsId: 'GITHUB_TOKEN', variable: 'GITHUB_TOKEN')]) {
+                                withCredentials([string(credentialsId: 'odp-ops-github-token', variable: 'GITHUB_TOKEN')]) {
                                     sh """
 set -euo pipefail
 if [ ! -f odp_unit_test/execute_unit_tests.py ]; then
