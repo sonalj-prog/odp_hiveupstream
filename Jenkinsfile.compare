@@ -1,0 +1,67 @@
+// Job C — Compare one ODP run to one upstream run.
+// Inputs are paths to already-copied result.json + allure-results (or archives
+// unpacked on usdc_runner). Output is durable:
+//   $HOME/unit_test_reports/compare/<component>/<odpId>-vs-<upId>/
+// That directory is outside the Jenkins workspace so the 20-build rotator
+// does not delete it. Do not POST this file until the user asks to sync.
+
+pipeline {
+    agent { label 'usdc_runner' }
+
+    options {
+        timestamps()
+        timeout(time: 2, unit: 'HOURS')
+        skipDefaultCheckout()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+
+    parameters {
+        string(name: 'COMPONENT', defaultValue: 'jupyterhub', description: 'Catalog component to join.')
+        string(name: 'ODP_BUILD_ID', defaultValue: '', description: 'ODP Job A build id (label only).')
+        string(name: 'UPSTREAM_BUILD_ID', defaultValue: '', description: 'Upstream Job B build id (label only).')
+        string(name: 'ODP_RESULT', defaultValue: '', description: 'Path on this agent to ODP result.json.')
+        string(name: 'UPSTREAM_RESULT', defaultValue: '', description: 'Path on this agent to upstream result.json.')
+        string(name: 'ODP_ALLURE', defaultValue: '', description: 'Path to ODP allure-results directory.')
+        string(name: 'UPSTREAM_ALLURE', defaultValue: '', description: 'Path to upstream allure-results directory.')
+        string(name: 'COMPARE_ROOT', defaultValue: '', description: 'Override output root. Empty uses ~/unit_test_reports/compare.')
+    }
+
+    stages {
+        stage('Compare') {
+            steps {
+                checkout scm
+                script {
+                    def component = (params.COMPONENT ?: '').trim()
+                    if (!component) {
+                        error('COMPONENT is empty.')
+                    }
+                    def odpResult = (params.ODP_RESULT ?: '').trim()
+                    def upResult = (params.UPSTREAM_RESULT ?: '').trim()
+                    def odpAllure = (params.ODP_ALLURE ?: '').trim()
+                    def upAllure = (params.UPSTREAM_ALLURE ?: '').trim()
+                    if (!odpResult || !upResult || !odpAllure || !upAllure) {
+                        error('ODP_RESULT, UPSTREAM_RESULT, ODP_ALLURE and UPSTREAM_ALLURE are required local paths.')
+                    }
+                    def odpId = (params.ODP_BUILD_ID ?: 'odp').trim()
+                    def upId = (params.UPSTREAM_BUILD_ID ?: 'up').trim()
+                    def root = (params.COMPARE_ROOT ?: '').trim()
+                    def rootArg = root ? "--output-root '${root}'" : ''
+                    sh """
+set -euo pipefail
+export UT_COMPARE_ROOT="\$HOME/unit_test_reports/compare"
+cd odp_unit_test
+python3 compare.py \\
+  --component '${component}' \\
+  --odp-result '${odpResult}' \\
+  --upstream-result '${upResult}' \\
+  --odp-allure '${odpAllure}' \\
+  --upstream-allure '${upAllure}' \\
+  --odp-id '${odpId}' \\
+  --upstream-id '${upId}' \\
+  ${rootArg}
+"""
+                }
+            }
+        }
+    }
+}
