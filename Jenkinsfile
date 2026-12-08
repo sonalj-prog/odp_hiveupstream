@@ -125,7 +125,7 @@ pipeline {
 
     stages {
         stage('Unit tests') {
-            agent { label 'usdc_runner' }
+            agent { label 'dcClusterPod' }
             steps {
                 checkout scm
                 script {
