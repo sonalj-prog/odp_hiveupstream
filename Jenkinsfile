@@ -32,10 +32,15 @@ pipeline {
             choices: ['upstream', 'odp'],
             description: 'Execution flavor: "upstream" (Apache/upstream tag) or "odp" (acceldata-io fork).'
         )
-        choice(
+        string(
             name: 'RELEASE',
-            choices: ['3.3.6.6', '3.4.3.1', '3.4.3.0', '3.3.6', '3.4.3', '3.2.3'],
-            description: 'ODP release line (drives toolchain defaults and upstream tag mapping).'
+            defaultValue: '',
+            description: 'ODP release line (e.g. 3.3.6.6). Leave blank to default to 3.3.6.6.'
+        )
+        string(
+            name: 'GIT_BRANCH',
+            defaultValue: '',
+            description: 'Git branch to checkout for every box you check, except Airflow and the upstream tag components (Celeborn, ClickHouse, Flink, Gravitino, JupyterHub), which always use their tag. Examples: ODP-main, rel/release-4.1.0, master, branch-2.6. Leave this empty to use each component default: ODP-main for Acceldata ODP Hive, ODP Pinot and ODP HBase, rel/release-4.1.0 for Apache Hive, master for Apache Pinot, branch-2.6 for Apache HBase.'
         )
 
         // --- Core & First-10 Components ---
@@ -101,17 +106,20 @@ pipeline {
         string(name: 'UBUNTU22_IP', defaultValue: '', description: 'IPv4 address of the Ubuntu 22.04 host (required if UBUNTU22 is checked).')
 
         // --- SSH Access ---
+        text(
+            name: 'SSH_PEM',
+            defaultValue: '',
+            description: 'Paste the private key PEM for the typed IP. Include the BEGIN and END lines. This box is the key field. The key text is not printed, and the temporary file is deleted after the build.'
+        )
         string(
             name: 'SSH_USER',
             defaultValue: 'acceldata',
-            description: 'SSH login user on the target OS host(s).'
+            description: 'SSH user on the typed IP. The PEM in SSH_PEM must be authorized for this user.'
         )
-        credentials(
-            name: 'SSH_IDENTITY',
-            credentialType: 'com.cloudbees.jenkins.plugins.sshcredentials.impl.BasicSSHUserPrivateKey',
-            defaultValue: '',
-            required: true,
-            description: 'Jenkins SSH private key credential used to connect to the target host(s).'
+        string(
+            name: 'SSH_PORT',
+            defaultValue: '22',
+            description: 'SSH port on the typed IP.'
         )
     }
 
@@ -199,12 +207,23 @@ pipeline {
                     }
 
                     def flavor = params.FLAVOR
-                    def release = params.RELEASE
+                    def release = (params.RELEASE ?: '').trim() ?: '3.3.6.6'
+                    def gitBranch = (params.GIT_BRANCH ?: '').trim()
                     def tests = params.TESTS ?: ''
                     def sshUser = (params.SSH_USER ?: 'acceldata').trim()
-                    for (def item : selected) {
-                        stage("${item.label} ${flavor}") {
-                            withCredentials([sshUserPrivateKey(credentialsId: params.SSH_IDENTITY, keyFileVariable: 'NATIVE_KEY')]) {
+                    def sshPort = (params.SSH_PORT ?: '22').trim()
+                    def sshPem = (params.SSH_PEM ?: '').trim()
+                    if (!sshPem) {
+                        error('SSH_PEM is empty. Paste the private key PEM for the typed IP.')
+                    }
+                    def branchFlag = (flavor == 'odp' && gitBranch) ? "--component-branch '${gitBranch}'" : ''
+
+                    def keyFile = "${env.WORKSPACE}/.ssh_key_${env.BUILD_NUMBER}.pem"
+                    try {
+                        writeFile file: keyFile, text: sshPem + "\n"
+                        sh "chmod 600 '${keyFile}'"
+                        for (def item : selected) {
+                            stage("${item.label} ${flavor}") {
                                 sh """
 set -euo pipefail
 cd odp_unit_test
@@ -218,12 +237,15 @@ python3 execute_unit_tests.py \\
   --os '${item.os}' \\
   --native-host '${item.ip}' \\
   --native-user '${sshUser}' \\
-  --native-identity "\$NATIVE_KEY" \\
+  --native-identity '${keyFile}' \\
   --use-docker false \\
+  ${branchFlag} \\
   --tests '${tests}'
 """
                             }
                         }
+                    } finally {
+                        sh "rm -f '${keyFile}'"
                     }
                 }
             }
