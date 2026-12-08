@@ -1,8 +1,7 @@
 // Thin Job B: checkout this repo and run the unified orchestrator.
 // Does not embed hive-ci.sh as Base64. The legacy remote driver remains at
 // scripts/hive-ci.sh until native_ssh is proven on an OS IP.
-// Do not POST this file to Jenkins until the user asks to sync.
-// SSH uses a Jenkins credential (file), never an SSH_PEM build parameter.
+// SSH uses a Jenkins credential (BasicSSHUserPrivateKey), never an SSH_PEM text parameter.
 
 def validIpv4(String ip) {
     if (!(ip ==~ /^(\d{1,3}\.){3}\d{1,3}$/)) {
@@ -27,26 +26,69 @@ pipeline {
     }
 
     parameters {
-        string(
-            name: 'COMPONENTS',
-            defaultValue: 'hive',
-            description: 'Comma-separated component IDs to test. First 10: airflow, celeborn, flink, gravitino, hbase, hive, jupyterhub, pinot, ranger, zookeeper | Batch 2: druid, hadoop, kafka, kafka3, knox, mlflow, nifi, spark3, tez, trino'
-        )
+        // --- Execution Mode ---
         choice(
             name: 'FLAVOR',
             choices: ['upstream', 'odp'],
-            description: 'Execution flavor: "upstream" (Apache/upstream tag matched to RELEASE) or "odp" (acceldata-io fork).'
+            description: 'Execution flavor: "upstream" (Apache/upstream tag) or "odp" (acceldata-io fork).'
         )
         choice(
             name: 'RELEASE',
             choices: ['3.3.6.6', '3.4.3.1', '3.4.3.0', '3.3.6', '3.4.3', '3.2.3'],
             description: 'ODP release line (drives toolchain defaults and upstream tag mapping).'
         )
+
+        // --- Core & First-10 Components ---
+        booleanParam(name: 'HIVE_4_1_0', defaultValue: false, description: 'Hive (ODP / Upstream 4.0.1 & 4.1.0)')
+        booleanParam(name: 'PINOT', defaultValue: false, description: 'Pinot (ODP / Upstream 1.4.0 & master)')
+        booleanParam(name: 'HBASE_2_6', defaultValue: false, description: 'HBase (ODP / Upstream 2.6.2 & branch-2.6)')
+        booleanParam(name: 'AIRFLOW_2_8_3', defaultValue: false, description: 'Airflow 2.8.3 (Python 3.11)')
+        booleanParam(name: 'AIRFLOW_3_2_2', defaultValue: false, description: 'Airflow 3.2.2 (Python 3.12)')
+        booleanParam(name: 'CELEBORN_0_6_2', defaultValue: false, description: 'Celeborn 0.6.2 (Java 8, Maven)')
+        booleanParam(name: 'CELEBORN_0_6_3', defaultValue: false, description: 'Celeborn 0.6.3 (Java 8, Maven)')
+        booleanParam(name: 'FLINK_1_19_1', defaultValue: false, description: 'Flink 1.19.1 (Java 8, Maven)')
+        booleanParam(name: 'FLINK_2_2_1', defaultValue: false, description: 'Flink 2.2.1 (Java 17, Maven)')
+        booleanParam(name: 'GRAVITINO_1_3_0', defaultValue: false, description: 'Gravitino 1.3.0 (Java 17, Gradle)')
+        booleanParam(name: 'JUPYTERHUB_5_2_1', defaultValue: false, description: 'JupyterHub 5.2.1 (Python 3.12, Node 24)')
+        booleanParam(name: 'JUPYTERHUB_5_5_0', defaultValue: false, description: 'JupyterHub 5.5.0 (Python 3.12, Node 24)')
+        booleanParam(name: 'RANGER_2_5_0', defaultValue: false, description: 'Ranger 2.5.0')
+        booleanParam(name: 'RANGER_2_9_0', defaultValue: false, description: 'Ranger 2.9.0')
+        booleanParam(name: 'ZOOKEEPER_3_8_4', defaultValue: false, description: 'ZooKeeper 3.8.4')
+        booleanParam(name: 'ZOOKEEPER_3_8_6', defaultValue: false, description: 'ZooKeeper 3.8.6')
+
+        // --- Additional ODP & Upstream Components ---
+        booleanParam(name: 'HADOOP', defaultValue: false, description: 'Hadoop (HDFS / YARN / MapReduce)')
+        booleanParam(name: 'TEZ', defaultValue: false, description: 'Tez')
+        booleanParam(name: 'DRUID', defaultValue: false, description: 'Druid')
+        booleanParam(name: 'KNOX', defaultValue: false, description: 'Knox')
+        booleanParam(name: 'KAFKA', defaultValue: false, description: 'Kafka')
+        booleanParam(name: 'KAFKA3_3_7_2', defaultValue: false, description: 'Kafka 3 (3.7.2)')
+        booleanParam(name: 'KAFKA3_3_9_2', defaultValue: false, description: 'Kafka 3 (3.9.2)')
+        booleanParam(name: 'KAFKA4_4_3_0', defaultValue: false, description: 'Kafka 4 (4.3.0 / 4.3.1)')
+        booleanParam(name: 'MLFLOW_3_16_0', defaultValue: false, description: 'MLflow (3.14.0 / 3.16.0)')
+        booleanParam(name: 'NIFI_1_28_1', defaultValue: false, description: 'NiFi 1.28.1')
+        booleanParam(name: 'NIFI2_2_7_2', defaultValue: false, description: 'NiFi 2 (2.7.2 / 2.8.0)')
+        booleanParam(name: 'REGISTRY_1_0_0', defaultValue: false, description: 'Schema Registry 1.0.0')
+        booleanParam(name: 'SEATUNNEL_2_3_13', defaultValue: false, description: 'SeaTunnel 2.3.13')
+        booleanParam(name: 'SPARK3_3_5_5', defaultValue: false, description: 'Spark 3 (3.5.5 / 3.5.8)')
+        booleanParam(name: 'SPARK4_4_1_1', defaultValue: false, description: 'Spark 4 (4.1.1 / 4.1.2)')
+        booleanParam(name: 'SPARK_RAPIDS_26_02_2', defaultValue: false, description: 'Spark Rapids (26.02.2 / 26.08.0)')
+        booleanParam(name: 'SPARK_OPERATOR', defaultValue: false, description: 'Spark Operator')
+        booleanParam(name: 'TRINO_472', defaultValue: false, description: 'Trino 472')
+        booleanParam(name: 'TRINO_481', defaultValue: false, description: 'Trino 481')
+        booleanParam(name: 'TRINO_GATEWAY_17', defaultValue: false, description: 'Trino Gateway (17 / 19)')
+        booleanParam(name: 'YUNIKORN', defaultValue: false, description: 'YuniKorn (core + k8shim)')
+        booleanParam(name: 'POLARIS', defaultValue: false, description: 'Polaris')
+        booleanParam(name: 'CLICKHOUSE_25_5_4_38', defaultValue: false, description: 'ClickHouse (25.5.4.38 / 26.3.15.1, CMake/gtest)')
+
+        // --- Test Scope ---
         string(
             name: 'TESTS',
             defaultValue: '',
-            description: 'Optional test selector: comp:mod,mod@Class#method (e.g. hive:storage-api,common). Leave empty to run catalog default_modules.'
+            description: 'Optional test selector: comp:mod,mod@Class#method (e.g. hive:storage-api,common). Leave empty for catalog default_modules.'
         )
+
+        // --- Target OS Hosts ---
         booleanParam(name: 'RHEL8', defaultValue: false, description: 'Target OS: RHEL 8 / Rocky 8')
         string(name: 'RHEL8_IP', defaultValue: '', description: 'IPv4 address of the RHEL 8 host (required if RHEL8 is checked).')
         booleanParam(name: 'RHEL9', defaultValue: false, description: 'Target OS: RHEL 9 / Rocky 9')
@@ -57,6 +99,8 @@ pipeline {
         string(name: 'UBUNTU20_IP', defaultValue: '', description: 'IPv4 address of the Ubuntu 20.04 host (required if UBUNTU20 is checked).')
         booleanParam(name: 'UBUNTU22', defaultValue: false, description: 'Target OS: Ubuntu 22.04 LTS')
         string(name: 'UBUNTU22_IP', defaultValue: '', description: 'IPv4 address of the Ubuntu 22.04 host (required if UBUNTU22 is checked).')
+
+        // --- SSH Access ---
         string(
             name: 'SSH_USER',
             defaultValue: 'acceldata',
@@ -77,6 +121,59 @@ pipeline {
             steps {
                 checkout scm
                 script {
+                    def componentMap = [
+                        HIVE_4_1_0          : ['hive'],
+                        PINOT               : ['pinot'],
+                        HBASE_2_6           : ['hbase'],
+                        AIRFLOW_2_8_3       : ['airflow'],
+                        AIRFLOW_3_2_2       : ['airflow'],
+                        CELEBORN_0_6_2      : ['celeborn'],
+                        CELEBORN_0_6_3      : ['celeborn'],
+                        FLINK_1_19_1        : ['flink'],
+                        FLINK_2_2_1         : ['flink'],
+                        GRAVITINO_1_3_0     : ['gravitino'],
+                        JUPYTERHUB_5_2_1    : ['jupyterhub'],
+                        JUPYTERHUB_5_5_0    : ['jupyterhub'],
+                        RANGER_2_5_0        : ['ranger'],
+                        RANGER_2_9_0        : ['ranger'],
+                        ZOOKEEPER_3_8_4     : ['zookeeper'],
+                        ZOOKEEPER_3_8_6     : ['zookeeper'],
+                        HADOOP              : ['hadoop'],
+                        TEZ                 : ['tez'],
+                        DRUID               : ['druid'],
+                        KNOX                : ['knox'],
+                        KAFKA               : ['kafka'],
+                        KAFKA3_3_7_2        : ['kafka3'],
+                        KAFKA3_3_9_2        : ['kafka3'],
+                        KAFKA4_4_3_0        : ['kafka4'],
+                        MLFLOW_3_16_0       : ['mlflow'],
+                        NIFI_1_28_1         : ['nifi'],
+                        NIFI2_2_7_2         : ['nifi2'],
+                        REGISTRY_1_0_0      : ['registry'],
+                        SEATUNNEL_2_3_13    : ['seatunnel'],
+                        SPARK3_3_5_5        : ['spark3'],
+                        SPARK4_4_1_1        : ['spark4'],
+                        SPARK_RAPIDS_26_02_2: ['spark-rapids'],
+                        SPARK_OPERATOR      : ['spark-operator'],
+                        TRINO_472           : ['trino'],
+                        TRINO_481           : ['trino'],
+                        TRINO_GATEWAY_17    : ['trino-gateway'],
+                        YUNIKORN            : ['yunikorn-core', 'yunikorn-k8shim'],
+                        POLARIS             : ['polaris'],
+                        CLICKHOUSE_25_5_4_38: ['clickhouse'],
+                    ]
+
+                    def chosen = [] as LinkedHashSet
+                    componentMap.each { paramName, ids ->
+                        if (params[paramName]) {
+                            ids.each { chosen.add(it) }
+                        }
+                    }
+                    if (chosen.isEmpty()) {
+                        error('Select at least one component checkbox.')
+                    }
+                    def components = chosen.join(',')
+
                     def osDefs = [
                         [param: 'RHEL8', ipParam: 'RHEL8_IP', os: 'rhel8', label: 'RHEL 8'],
                         [param: 'RHEL9', ipParam: 'RHEL9_IP', os: 'rhel9', label: 'RHEL 9'],
@@ -100,10 +197,7 @@ pipeline {
                     if (!selected) {
                         error('Select at least one OS and type its IP.')
                     }
-                    def components = (params.COMPONENTS ?: '').trim()
-                    if (!components) {
-                        error('COMPONENTS is empty.')
-                    }
+
                     def flavor = params.FLAVOR
                     def release = params.RELEASE
                     def tests = params.TESTS ?: ''
