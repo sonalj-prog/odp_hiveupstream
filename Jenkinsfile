@@ -27,22 +27,48 @@ pipeline {
     }
 
     parameters {
-        string(name: 'COMPONENTS', defaultValue: 'jupyterhub', description: 'Catalog component ids, comma-separated (hive, pinot, hbase, airflow, celeborn, flink, gravitino, jupyterhub).')
-        choice(name: 'FLAVOR', choices: ['upstream', 'odp'], description: 'Catalog flavor.')
-        string(name: 'RELEASE', defaultValue: '3.3.6.6', description: 'ODP release line for toolchain defaults. Upstream tags come from the catalog versions block.')
-        string(name: 'TESTS', defaultValue: '', description: 'Optional TESTS grammar: comp:mod,mod@Class. Empty uses default_modules.')
-        booleanParam(name: 'RHEL8', defaultValue: false, description: 'Run on RHEL 8')
-        string(name: 'RHEL8_IP', defaultValue: '', description: 'RHEL 8 IP. Required when RHEL8 is checked.')
-        booleanParam(name: 'RHEL9', defaultValue: false, description: 'Run on RHEL 9')
-        string(name: 'RHEL9_IP', defaultValue: '', description: 'RHEL 9 IP.')
-        booleanParam(name: 'RHEL10', defaultValue: false, description: 'Run on RHEL 10')
-        string(name: 'RHEL10_IP', defaultValue: '', description: 'RHEL 10 IP.')
-        booleanParam(name: 'UBUNTU20', defaultValue: false, description: 'Run on Ubuntu 20.04')
-        string(name: 'UBUNTU20_IP', defaultValue: '', description: 'Ubuntu 20.04 IP.')
-        booleanParam(name: 'UBUNTU22', defaultValue: false, description: 'Run on Ubuntu 22.04')
-        string(name: 'UBUNTU22_IP', defaultValue: '', description: 'Ubuntu 22.04 IP.')
-        string(name: 'SSH_USER', defaultValue: 'acceldata', description: 'SSH user on the typed IP.')
-        credentials(name: 'SSH_IDENTITY', credentialType: 'com.cloudbees.jenkins.plugins.sshcredentials.impl.BasicSSHUserPrivateKey', defaultValue: '', required: true, description: 'SSH private key credential. Not a PEM text parameter.')
+        string(
+            name: 'COMPONENTS',
+            defaultValue: 'hive',
+            description: 'Comma-separated component IDs to test. First 10: airflow, celeborn, flink, gravitino, hbase, hive, jupyterhub, pinot, ranger, zookeeper | Batch 2: druid, hadoop, kafka, kafka3, knox, mlflow, nifi, spark3, tez, trino'
+        )
+        choice(
+            name: 'FLAVOR',
+            choices: ['upstream', 'odp'],
+            description: 'Execution flavor: "upstream" (Apache/upstream tag matched to RELEASE) or "odp" (acceldata-io fork).'
+        )
+        choice(
+            name: 'RELEASE',
+            choices: ['3.3.6.6', '3.4.3.1', '3.4.3.0', '3.3.6', '3.4.3', '3.2.3'],
+            description: 'ODP release line (drives toolchain defaults and upstream tag mapping).'
+        )
+        string(
+            name: 'TESTS',
+            defaultValue: '',
+            description: 'Optional test selector: comp:mod,mod@Class#method (e.g. hive:storage-api,common). Leave empty to run catalog default_modules.'
+        )
+        booleanParam(name: 'RHEL8', defaultValue: false, description: 'Target OS: RHEL 8 / Rocky 8')
+        string(name: 'RHEL8_IP', defaultValue: '', description: 'IPv4 address of the RHEL 8 host (required if RHEL8 is checked).')
+        booleanParam(name: 'RHEL9', defaultValue: false, description: 'Target OS: RHEL 9 / Rocky 9')
+        string(name: 'RHEL9_IP', defaultValue: '', description: 'IPv4 address of the RHEL 9 host (required if RHEL9 is checked).')
+        booleanParam(name: 'RHEL10', defaultValue: false, description: 'Target OS: RHEL 10 / Rocky 10')
+        string(name: 'RHEL10_IP', defaultValue: '', description: 'IPv4 address of the RHEL 10 host (required if RHEL10 is checked).')
+        booleanParam(name: 'UBUNTU20', defaultValue: false, description: 'Target OS: Ubuntu 20.04 LTS')
+        string(name: 'UBUNTU20_IP', defaultValue: '', description: 'IPv4 address of the Ubuntu 20.04 host (required if UBUNTU20 is checked).')
+        booleanParam(name: 'UBUNTU22', defaultValue: false, description: 'Target OS: Ubuntu 22.04 LTS')
+        string(name: 'UBUNTU22_IP', defaultValue: '', description: 'IPv4 address of the Ubuntu 22.04 host (required if UBUNTU22 is checked).')
+        string(
+            name: 'SSH_USER',
+            defaultValue: 'acceldata',
+            description: 'SSH login user on the target OS host(s).'
+        )
+        credentials(
+            name: 'SSH_IDENTITY',
+            credentialType: 'com.cloudbees.jenkins.plugins.sshcredentials.impl.BasicSSHUserPrivateKey',
+            defaultValue: '',
+            required: true,
+            description: 'Jenkins SSH private key credential used to connect to the target host(s).'
+        )
     }
 
     stages {
