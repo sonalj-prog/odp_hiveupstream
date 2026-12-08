@@ -190,15 +190,15 @@ pipeline {
                         [param: 'UBUNTU22', ipParam: 'UBUNTU22_IP', os: 'ubuntu22', label: 'Ubuntu 22.04'],
                     ]
                     def selected = []
-                    for (def item : osDefs) {
-                        def ip = (params[item.ipParam] ?: '').trim()
-                        if (!params[item.param]) {
+                        for (def item : osDefs) {
+                            def ip = (params[item.ipParam] ?: '').trim()
+                            if (!params[item.param]) {
                             echo "${item.label} is not selected."
-                        } else if (!ip) {
+                            } else if (!ip) {
                             error("${item.label} is selected. Type its IP in ${item.ipParam}.")
-                        } else if (!validIpv4(ip)) {
+                            } else if (!validIpv4(ip)) {
                             error("${item.ipParam} '${ip}' is not an IPv4 address.")
-                        } else {
+                            } else {
                             selected.add(item + [ip: ip])
                         }
                     }
@@ -224,11 +224,12 @@ pipeline {
                         sh "chmod 600 '${keyFile}'"
                         for (def item : selected) {
                             stage("${item.label} ${flavor}") {
-                                sh """
+                                withCredentials([string(credentialsId: 'GITHUB_TOKEN', variable: 'GITHUB_TOKEN')]) {
+                                    sh """
 set -euo pipefail
 if [ ! -f odp_unit_test/execute_unit_tests.py ]; then
   rm -rf odp_unit_test
-  git clone --depth 1 -b feature/odp-unit-test-platform https://github.com/acceldata-io/test-utilities.git odp_unit_test
+  git clone --depth 1 -b feature/odp-unit-test-platform "https://x-access-token:\${GITHUB_TOKEN}@github.com/acceldata-io/test-utilities.git" odp_unit_test
 fi
 cd odp_unit_test
 python3 execute_unit_tests.py \\
@@ -246,9 +247,10 @@ python3 execute_unit_tests.py \\
   ${branchFlag} \\
   --tests '${tests}'
 """
+                                }
                             }
                         }
-                    } finally {
+                        } finally {
                         sh "rm -f '${keyFile}'"
                     }
                 }
