@@ -229,7 +229,7 @@ pipeline {
 set -euo pipefail
 if [ ! -f odp_unit_test/execute_unit_tests.py ]; then
   rm -rf odp_unit_test
-  git clone --depth 1 -b feature/odp-unit-test-platform "https://x-access-token:\${GITHUB_TOKEN}@github.com/acceldata-io/test-utilities.git" odp_unit_test
+  git clone --depth 1 -b feature/odp-unit-test-platform "https://github.com/acceldata-io/test-utilities.git" odp_unit_test
 fi
 cd odp_unit_test
 python3 execute_unit_tests.py \\
