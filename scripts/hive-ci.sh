@@ -2303,7 +2303,8 @@ for line in open(src, encoding="utf-8", errors="replace"):
         rec["time"] = ev.get("Elapsed") or 0
 
 def esc(s):
-    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    s = (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    return "".join(ch for ch in s if ch in ("\t", "\n", "\r") or ord(ch) >= 0x20)
 
 rows = []
 failed = skipped = 0
