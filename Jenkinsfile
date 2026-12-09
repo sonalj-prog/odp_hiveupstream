@@ -163,6 +163,11 @@ pipeline {
                         ZOOKEEPER_3_8_6: [upstream: [id: 'zookeeper-upstream-3-8-6', label: 'Apache ZooKeeper 3.8.6', url: 'https://github.com/apache/zookeeper.git', ref: 'release-3.8.6', java: '8', maven: '3.9.9']],
                         KAFKA: [upstream: [id: 'kafka-upstream-2-8-2', label: 'Apache Kafka 2.8.2', url: 'https://github.com/apache/kafka.git', ref: '2.8.2', java: '11', maven: '']],
                         CLICKHOUSE_25_5_4_38: [upstream: [id: 'clickhouse-upstream-25-5-4-38', label: 'ClickHouse 25.5.4.38', url: 'https://github.com/ClickHouse/ClickHouse.git', ref: 'v25.5.4.38-stable', java: '', maven: '']],
+                        NIFI_1_28_1: [upstream: [id: 'nifi-upstream-1-28-1', label: 'Apache NiFi 1.28.1', url: 'https://github.com/apache/nifi.git', ref: 'rel/nifi-1.28.1', java: '17', maven: '3.9.9']],
+                        NIFI2_2_7_2: [upstream: [id: 'nifi-upstream-2-7-2', label: 'Apache NiFi 2.7.2', url: 'https://github.com/apache/nifi.git', ref: 'rel/nifi-2.7.2', java: '21', maven: '3.9.11']],
+                        RANGER_2_5_0: [upstream: [id: 'ranger-upstream-2-5-0', label: 'Apache Ranger 2.5.0', url: 'https://github.com/apache/ranger.git', ref: 'release-ranger-2.5.0', java: '11', maven: '3.9.12']],
+                        RANGER_2_9_0: [upstream: [id: 'ranger-upstream-2-9-0', label: 'Apache Ranger 2.9.0', url: 'https://github.com/apache/ranger.git', ref: 'release-ranger-2.9.0', java: '11', maven: '3.9.12']],
+                        SEATUNNEL_2_3_13: [upstream: [id: 'seatunnel-upstream-2-3-13', label: 'Apache SeaTunnel 2.3.13', url: 'https://github.com/apache/seatunnel.git', ref: '2.3.13', java: '8', maven: '3.9.9']],
                     ]
 
                     def flavor = params.FLAVOR

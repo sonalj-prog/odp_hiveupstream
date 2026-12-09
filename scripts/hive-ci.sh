@@ -418,6 +418,9 @@ require_local_env() {
         celeborn-upstream-0-6-2|celeborn-upstream-0-6-3|flink-upstream-1-19-1|flink-upstream-2-2-1) ;;
         zookeeper-upstream-3-8-4|zookeeper-upstream-3-8-6) ;;
         kafka-upstream-2-8-2) ;;
+        nifi-upstream-1-28-1|nifi-upstream-2-7-2) ;;
+        ranger-upstream-2-5-0|ranger-upstream-2-9-0) ;;
+        seatunnel-upstream-2-3-13) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
         *) die "Unknown PROJECT '$PROJECT'" ;;
@@ -1879,6 +1882,7 @@ COMPONENT_TOKENS=()
 maven_component_project() {
     case "${PROJECT:-}" in
         celeborn-upstream-*|flink-upstream-*|zookeeper-upstream-*) return 0 ;;
+        nifi-upstream-*|ranger-upstream-*|seatunnel-upstream-*) return 0 ;;
         *) return 1 ;;
     esac
 }
