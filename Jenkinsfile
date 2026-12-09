@@ -159,6 +159,8 @@ pipeline {
                         GRAVITINO_1_3_0: [upstream: [id: 'gravitino-upstream-1-3-0', label: 'Apache Gravitino 1.3.0', url: 'https://github.com/apache/gravitino.git', ref: 'v1.3.0', java: '17', maven: '']],
                         JUPYTERHUB_5_2_1: [upstream: [id: 'jupyterhub-upstream-5-2-1', label: 'JupyterHub 5.2.1', url: 'https://github.com/jupyterhub/jupyterhub.git', ref: '5.2.1', java: '', maven: '']],
                         JUPYTERHUB_5_5_0: [upstream: [id: 'jupyterhub-upstream-5-5-0', label: 'JupyterHub 5.5.0', url: 'https://github.com/jupyterhub/jupyterhub.git', ref: '5.5.0', java: '', maven: '']],
+                        ZOOKEEPER_3_8_4: [upstream: [id: 'zookeeper-upstream-3-8-4', label: 'Apache ZooKeeper 3.8.4', url: 'https://github.com/apache/zookeeper.git', ref: 'release-3.8.4', java: '8', maven: '3.9.9']],
+                        ZOOKEEPER_3_8_6: [upstream: [id: 'zookeeper-upstream-3-8-6', label: 'Apache ZooKeeper 3.8.6', url: 'https://github.com/apache/zookeeper.git', ref: 'release-3.8.6', java: '8', maven: '3.9.9']],
                         CLICKHOUSE_25_5_4_38: [upstream: [id: 'clickhouse-upstream-25-5-4-38', label: 'ClickHouse 25.5.4.38', url: 'https://github.com/ClickHouse/ClickHouse.git', ref: 'v25.5.4.38-stable', java: '', maven: '']],
                     ]
 
@@ -275,6 +277,15 @@ bash "\$driver" build
 build_rc=\$?
 set -e
 bash "\$driver" pack || true
+cat > "\$LOCAL_RESULTS/combo.properties" << EOF
+project_id=\$PROJECT
+project_label=\$PROJECT_LABEL
+os_id=\$OS
+os_label=\$OS_LABEL
+cluster_ip=\$CLUSTER_IP
+repo_url=\$REPO_URL
+repo_ref=\$REPO_REF
+EOF
 exit "\$build_rc"
 """, returnStatus: true)
                                     if (rc != 0) {
@@ -294,6 +305,47 @@ exit "\$build_rc"
                         }
                     } finally {
                         sh "rm -f '${keyFile}'"
+                    }
+                }
+            }
+            post {
+                always {
+                    sh '''
+set +e
+rm -f run/*/ssh-key run/*/known_hosts run/*/job.env
+mkdir -p allure-results
+py=python3
+for c in python3.12 python3.11 python3.9 python3.8 python3; do
+  if command -v "$c" >/dev/null 2>&1; then
+    py=$c
+    break
+  fi
+done
+for d in results/*; do
+  [ -d "$d" ] || continue
+  "$py" scripts/allure_from_surefire.py "$d" allure-results || true
+done
+'''
+                    junit testResults: 'results/**/TEST-*.xml', allowEmptyResults: true
+                    archiveArtifacts artifacts: 'results/**,allure-results/**', allowEmptyArchive: true
+                    script {
+                        def published = sh(script: 'find allure-results -type f -name "*-result.json" 2>/dev/null | grep -q .', returnStatus: true) == 0
+                        if (published) {
+                            try {
+                                allure([
+                                    includeProperties: false,
+                                    jdk: '',
+                                    properties: [],
+                                    reportBuildPolicy: 'ALWAYS',
+                                    results: [[path: 'allure-results']]
+                                ])
+                                echo "Allure report: ${env.BUILD_URL}allure/"
+                            } catch (err) {
+                                echo "Allure publisher failed: ${err}"
+                            }
+                        } else {
+                            echo 'No test XML was collected, so there is no Allure report.'
+                        }
                     }
                 }
             }

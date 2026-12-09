@@ -393,6 +393,7 @@ export REQUIRED_JAVA_MAJOR='$REQUIRED_JAVA_MAJOR'
 export REQUIRED_MAVEN_VERSION='$REQUIRED_MAVEN_VERSION'
 export AIRFLOW_TEST_PATHS='${AIRFLOW_TEST_PATHS:-}'
 export COMPONENT_TEST_MODULES='${COMPONENT_TEST_MODULES:-}'
+export BUILD_TAG='${BUILD_TAG:-manual}'
 if [ -f "\$REMOTE_ROOT/tools-env.sh" ]; then . "\$REMOTE_ROOT/tools-env.sh"; fi
 EOF
 }
@@ -415,6 +416,7 @@ require_local_env() {
         odp-upstream-hive|hive-upstream|pinot-odp|pinot-upstream|hbase-odp|hbase-upstream) ;;
         airflow-odp-2-8-3|airflow-upstream-2-8-3|airflow-odp-3-2-2|airflow-upstream-3-2-2) ;;
         celeborn-upstream-0-6-2|celeborn-upstream-0-6-3|flink-upstream-1-19-1|flink-upstream-2-2-1) ;;
+        zookeeper-upstream-3-8-4|zookeeper-upstream-3-8-6) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
         *) die "Unknown PROJECT '$PROJECT'" ;;
@@ -1871,7 +1873,7 @@ COMPONENT_TOKENS=()
 
 maven_component_project() {
     case "${PROJECT:-}" in
-        celeborn-upstream-*|flink-upstream-*) return 0 ;;
+        celeborn-upstream-*|flink-upstream-*|zookeeper-upstream-*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -1938,7 +1940,8 @@ maven_component_build() {
     local results="$REMOTE_ROOT/results"
     local log="$results/maven-build.log" mvn_rc=0 count_rc=0 modules=""
     local -a common=()
-    mkdir -p "$results" "$HOME/.m2/hive-ci/$PROJECT"
+    local repo="$HOME/.m2/hive-ci/${BUILD_TAG:-manual}/$PROJECT"
+    mkdir -p "$results" "$repo"
     component_tokens
     if [ "${#COMPONENT_TOKENS[@]}" -eq 0 ]; then
         case "$PROJECT" in
@@ -1949,7 +1952,7 @@ maven_component_build() {
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
         modules=$(IFS=,; printf '%s' "${COMPONENT_TOKENS[*]}")
     fi
-    common=(-B -ntp "-Dmaven.repo.local=$HOME/.m2/hive-ci/$PROJECT")
+    common=(-B -ntp "-Dmaven.repo.local=$repo")
     # Maven Central rate-limits this host's IP, and Celeborn loads a build
     # extension from central before any module is read. Route central through
     # the Acceldata mirror, as the HBase build does. The settings file is per
@@ -1970,7 +1973,7 @@ maven_component_build() {
     fi
     printf 'Maven phase 1 exit code: %s\n' "$mvn_rc"
     if [ "$mvn_rc" != "0" ]; then
-        printf 'Maven exit code: %s\n' "$mvn_rc"
+        printf '%s\n' "$mvn_rc" > "$results/build-exit-code"
         exit "$mvn_rc"
     fi
     printf 'Phase 2: run the unit tests. Failures are reported by Allure, not by Maven.\n'
@@ -1982,12 +1985,14 @@ maven_component_build() {
             -DskipTests=false -Dmaven.test.skip=false -Dmaven.test.failure.ignore=true --fail-at-end test
     fi
     printf 'Maven exit code: %s\n' "$mvn_rc"
+    printf '%s\n' "$mvn_rc" > "$results/build-exit-code"
     component_collect_reports
     component_count_tests "$results/surefire-reports" || count_rc=1
     if [ "$mvn_rc" != "0" ]; then
         exit "$mvn_rc"
     fi
     if [ "$count_rc" != "0" ]; then
+        printf '1\n' > "$results/build-exit-code"
         printf 'No unit test case was reported. The run is not a pass.\n'
         exit 1
     fi
@@ -2187,6 +2192,7 @@ jupyterhub_build() {
     log="$results/jupyterhub-build.log"
     xml="$results/pytest-reports/TEST-jupyterhub-${version}-unit.xml"
     mkdir -p "$results/pytest-reports"
+    printf '1\n' > "$results/build-exit-code"
     : > "$log"
     [ -f "$src/pyproject.toml" ] || die "Source was not checked out"
     # JupyterHub computes __version__ from version_info in _version.py, so that
@@ -2201,8 +2207,24 @@ jupyterhub_build() {
     fi
     printf 'JupyterHub %s on Python 3.12. Test paths: %s\n' "$version" "${targets[*]}" | tee -a "$log"
     rm -rf "$venv"
+    # The host Python 3.12 is linked to an older libexpat, so pyexpat fails
+    # inside the upgrade tests. Use uv's own CPython instead.
+    export UV_PYTHON_PREFERENCE=only-managed
+    uv python install 3.12 2>&1 | tee -a "$log"
     uv venv --python 3.12 "$venv" 2>&1 | tee -a "$log"
-    uv pip install --python "$py" -e "${src}[test]" 2>&1 | tee -a "$log"
+    local attempt=1
+    while true; do
+        if uv pip install --python "$py" -e "${src}[test]" 2>&1 | tee -a "$log"; then
+            break
+        fi
+        if [ "$attempt" -ge 3 ]; then
+            printf '2\n' > "$results/build-exit-code"
+            die "Could not install JupyterHub ${version} after ${attempt} attempts"
+        fi
+        printf 'JupyterHub install failed (attempt %s). Retrying.\n' "$attempt" | tee -a "$log"
+        attempt=$((attempt + 1))
+        sleep $((attempt * 20))
+    done
     export PATH="$venv/bin:$PATH"
     (cd "$src" && npm install) 2>&1 | tee -a "$log"
     npm install --prefix "$REMOTE_ROOT/node-tools" configurable-http-proxy 2>&1 | tee -a "$log"
@@ -2214,11 +2236,13 @@ jupyterhub_build() {
     ) 2>&1 | tee -a "$log"
     rc=${PIPESTATUS[0]}
     set -e
+    printf '%s\n' "$rc" > "$results/build-exit-code"
     component_count_tests "$results/pytest-reports" || count_rc=1
     if [ "$rc" != "0" ]; then
         exit "$rc"
     fi
     if [ "$count_rc" != "0" ]; then
+        printf '1\n' > "$results/build-exit-code"
         printf 'No unit test case was reported. The run is not a pass.\n'
         exit 1
     fi
