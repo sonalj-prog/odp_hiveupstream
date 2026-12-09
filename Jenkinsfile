@@ -167,6 +167,7 @@ pipeline {
                         NIFI2_2_7_2: [upstream: [id: 'nifi-upstream-2-7-2', label: 'Apache NiFi 2.7.2', url: 'https://github.com/apache/nifi.git', ref: 'rel/nifi-2.7.2', java: '21', maven: '3.9.11']],
                         RANGER_2_5_0: [upstream: [id: 'ranger-upstream-2-5-0', label: 'Apache Ranger 2.5.0', url: 'https://github.com/apache/ranger.git', ref: 'release-ranger-2.5.0', java: '11', maven: '3.9.12']],
                         RANGER_2_9_0: [upstream: [id: 'ranger-upstream-2-9-0', label: 'Apache Ranger 2.9.0', url: 'https://github.com/apache/ranger.git', ref: 'release-ranger-2.9.0', java: '11', maven: '3.9.12']],
+                        REGISTRY_1_0_0: [upstream: [id: 'registry-upstream-1-0-0-rc2', label: 'Schema Registry 1.0.0-rc2 (upstream RC, no final tag)', url: 'https://github.com/hortonworks/registry.git', ref: '1.0.0-rc2', java: '8', maven: '']],
                         SEATUNNEL_2_3_13: [upstream: [id: 'seatunnel-upstream-2-3-13', label: 'Apache SeaTunnel 2.3.13', url: 'https://github.com/apache/seatunnel.git', ref: '2.3.13', java: '8', maven: '3.9.9']],
                     ]
 

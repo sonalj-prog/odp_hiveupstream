@@ -422,6 +422,7 @@ require_local_env() {
         ranger-upstream-2-5-0|ranger-upstream-2-9-0) ;;
         seatunnel-upstream-2-3-13) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
+        registry-upstream-1-0-0-rc2) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
         *) die "Unknown PROJECT '$PROJECT'" ;;
     esac
@@ -1888,7 +1889,10 @@ maven_component_project() {
 }
 
 gradle_component_project() {
-    [ "${PROJECT:-}" = "gravitino-upstream-1-3-0" ]
+    case "${PROJECT:-}" in
+        gravitino-upstream-1-3-0|registry-upstream-1-0-0-rc2) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 kafka_project() {
@@ -2104,8 +2108,9 @@ kafka_build() {
     fi
 }
 
-# Gravitino (Gradle). The default is the test task on every module. Skipping
-# Docker and integration tests matches the project's own CI.
+# Gradle components: Gravitino and Schema Registry (upstream RC). The default is
+# the test task on every module. Skipping Docker and integration tests matches
+# the project's own CI.
 gravitino_build() {
     : "${REMOTE_ROOT:?}"
     local src="$REMOTE_ROOT/source" results="$REMOTE_ROOT/results"
