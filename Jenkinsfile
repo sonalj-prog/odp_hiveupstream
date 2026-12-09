@@ -237,6 +237,10 @@ pipeline {
 
                     def keyFile = "${env.WORKSPACE}/.ssh_key_${env.BUILD_NUMBER}.pem"
                     try {
+                        // The workspace is reused between builds on the same agent. Old result
+                        // folders would otherwise be packed into this Allure report as if they
+                        // belonged to this build.
+                        sh 'rm -rf results allure-results'
                         writeFile file: keyFile, text: sshPem + "\n"
                         sh "chmod 600 '${keyFile}'"
                         def failed = []

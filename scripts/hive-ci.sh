@@ -2007,6 +2007,32 @@ maven_component_build() {
     fi
 }
 
+# Runs ./gradlew with the given arguments in $REMOTE_ROOT/source, appending to $1.
+# Maven Central and the Gradle plugin portal rate-limit this host (HTTP 429)
+# while Gradle resolves its classpath. Successful downloads stay in the Gradle
+# cache, so a retry picks up where the last attempt stopped.
+run_gradle_with_retry() {
+    local log="$1"; shift
+    local src="$REMOTE_ROOT/source" attempt rc=0 before
+    local -a waits=(0 60 180 300)
+    for attempt in 1 2 3 4; do
+        if [ "$attempt" -gt 1 ]; then
+            printf 'Gradle hit HTTP 429. Retry %s of 4 after %s seconds.\n' "$attempt" "${waits[attempt-1]}" | tee -a "$log"
+            sleep "${waits[attempt-1]}"
+        fi
+        before=$(wc -l < "$log" 2>/dev/null | tr -d ' ' || echo 0)
+        (
+            cd "$src" && ./gradlew "$@"
+        ) 2>&1 | tee -a "$log"
+        rc=${PIPESTATUS[0]}
+        [ "$rc" = "0" ] && return 0
+        if [ "$attempt" -eq 4 ] || ! tail -n +$((before + 1)) "$log" | grep -Eq '429|Too Many Requests'; then
+            return "$rc"
+        fi
+    done
+    return "$rc"
+}
+
 # Kafka 2.8.2 (Gradle). unitTest is the project's unit-test task and excludes
 # integration categories. Reports land under build/test-results/unitTest.
 kafka_build() {
@@ -2017,11 +2043,10 @@ kafka_build() {
     printf '1\n' > "$results/build-exit-code"
     chmod +x "$src/gradlew" 2>/dev/null || true
     printf 'Kafka 2.8.2 unitTest on Java %s\n' "${REQUIRED_JAVA_MAJOR:-11}"
+    : > "$log"
     set +e
-    (
-        cd "$src" && ./gradlew unitTest --no-daemon --continue --console=plain
-    ) 2>&1 | tee "$log"
-    rc=${PIPESTATUS[0]}
+    run_gradle_with_retry "$log" unitTest --no-daemon --continue --console=plain
+    rc=$?
     set -e
     printf '%s\n' "$rc" > "$results/build-exit-code"
     component_collect_reports
@@ -2044,6 +2069,7 @@ gravitino_build() {
     local log="$results/gradle-build.log" rc=0 count_rc=0
     local -a tasks=() args=()
     mkdir -p "$results"
+    printf '1\n' > "$results/build-exit-code"
     component_tokens
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
         tasks=("${COMPONENT_TOKENS[@]}")
@@ -2054,12 +2080,12 @@ gravitino_build() {
     chmod +x "$src/gradlew" 2>/dev/null || true
     printf './gradlew %s %s\n' "${args[*]}" "${tasks[*]}" > "$results/gradle-command.txt"
     printf 'Gradle %s on Java %s\n' "${tasks[*]}" "${REQUIRED_JAVA_MAJOR:-unknown}"
+    : > "$log"
     set +e
-    (
-        cd "$src" && ./gradlew "${args[@]}" "${tasks[@]}"
-    ) 2>&1 | tee "$log"
-    rc=${PIPESTATUS[0]}
+    run_gradle_with_retry "$log" "${args[@]}" "${tasks[@]}"
+    rc=$?
     set -e
+    printf '%s\n' "$rc" > "$results/build-exit-code"
     component_collect_reports
     component_count_tests "$results/surefire-reports" || count_rc=1
     if [ "$rc" != "0" ]; then
