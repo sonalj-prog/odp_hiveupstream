@@ -224,12 +224,24 @@ pipeline {
                         sh "chmod 600 '${keyFile}'"
                         for (def item : selected) {
                             stage("${item.label} ${flavor}") {
-                                withCredentials([string(credentialsId: 'GITHUB_TOKEN', variable: 'GITHUB_TOKEN')]) {
+                                withCredentials([string(credentialsId: 'odp-ops-github-token', variable: 'GITHUB_TOKEN')]) {
                                     sh """
 set -euo pipefail
+set +x
 if [ ! -f odp_unit_test/execute_unit_tests.py ]; then
   rm -rf odp_unit_test
-  git clone --depth 1 -b feature/odp-unit-test-platform "https://x-access-token:\${GITHUB_TOKEN}@github.com/acceldata-io/test-utilities.git" odp_unit_test
+  ASKPASS=\$(mktemp)
+  trap 'rm -f "\$ASKPASS"' EXIT
+  cat > "\$ASKPASS" << 'EOS'
+#!/bin/sh
+case "\$1" in
+  *Username*) printf '%s\\n' "x-access-token" ;;
+  *) printf '%s\\n' "\$GITHUB_TOKEN" ;;
+esac
+EOS
+  chmod 700 "\$ASKPASS"
+  GIT_ASKPASS="\$ASKPASS" GIT_TERMINAL_PROMPT=0 \\
+    git clone --depth 1 -b feature/odp-unit-test-platform https://github.com/acceldata-io/test-utilities.git odp_unit_test
 fi
 cd odp_unit_test
 python3 execute_unit_tests.py \\
