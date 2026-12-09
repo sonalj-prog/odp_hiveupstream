@@ -2007,13 +2007,52 @@ maven_component_build() {
     fi
 }
 
+# Writes a Gradle init script that routes Maven Central (and JCenter) through
+# the Acceldata mirror and prepends the mirror to pluginManagement/buildscript
+# repositories so Gradle does not hit Maven Central's HTTP 429 rate limit.
+write_gradle_mirror_init() {
+    local dest="$1"
+    cat > "$dest" << 'EOF'
+def mirrorUrl = "https://repo1.acceldata.dev/repository/odp-central/"
+def rewriteRepos = { repos ->
+    repos.all { ArtifactRepository repo ->
+        if (repo instanceof MavenArtifactRepository) {
+            def u = repo.url.toString()
+            if (u.startsWith("https://repo.maven.apache.org/maven2") ||
+                u.startsWith("https://repo1.maven.org/maven2") ||
+                u.startsWith("https://jcenter.bintray.com") ||
+                u.startsWith("http://repo.maven.apache.org/maven2") ||
+                u.startsWith("http://repo1.maven.org/maven2")) {
+                repo.setUrl(mirrorUrl)
+            }
+        }
+    }
+    repos.maven { url mirrorUrl }
+}
+allprojects {
+    buildscript {
+        rewriteRepos(repositories)
+    }
+    rewriteRepos(repositories)
+}
+settingsEvaluated { settings ->
+    if (settings.metaClass.respondsTo(settings, 'getPluginManagement')) {
+        rewriteRepos(settings.pluginManagement.repositories)
+    }
+    if (settings.metaClass.respondsTo(settings, 'getDependencyResolutionManagement')) {
+        rewriteRepos(settings.dependencyResolutionManagement.repositories)
+    }
+}
+EOF
+}
+
 # Runs ./gradlew with the given arguments in $REMOTE_ROOT/source, appending to $1.
-# Maven Central and the Gradle plugin portal rate-limit this host (HTTP 429)
-# while Gradle resolves its classpath. Successful downloads stay in the Gradle
-# cache, so a retry picks up where the last attempt stopped.
+# Routes Maven Central through the Acceldata mirror and retries on HTTP 429.
 run_gradle_with_retry() {
     local log="$1"; shift
     local src="$REMOTE_ROOT/source" attempt rc=0 before
+    local init_script="$REMOTE_ROOT/gradle-mirror.init.gradle"
+    write_gradle_mirror_init "$init_script"
     local -a waits=(0 60 180 300)
     for attempt in 1 2 3 4; do
         if [ "$attempt" -gt 1 ]; then
@@ -2022,7 +2061,7 @@ run_gradle_with_retry() {
         fi
         before=$(wc -l < "$log" 2>/dev/null | tr -d ' ' || echo 0)
         (
-            cd "$src" && ./gradlew "$@"
+            cd "$src" && ./gradlew --init-script "$init_script" "$@"
         ) 2>&1 | tee -a "$log"
         rc=${PIPESTATUS[0]}
         [ "$rc" = "0" ] && return 0
