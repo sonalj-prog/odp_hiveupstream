@@ -169,6 +169,13 @@ pipeline {
                         RANGER_2_9_0: [upstream: [id: 'ranger-upstream-2-9-0', label: 'Apache Ranger 2.9.0', url: 'https://github.com/apache/ranger.git', ref: 'release-ranger-2.9.0', java: '11', maven: '3.9.12']],
                         REGISTRY_1_0_0: [upstream: [id: 'registry-upstream-1-0-0-rc2', label: 'Schema Registry 1.0.0-rc2 (upstream RC, no final tag)', url: 'https://github.com/hortonworks/registry.git', ref: '1.0.0-rc2', java: '8', maven: '']],
                         SEATUNNEL_2_3_13: [upstream: [id: 'seatunnel-upstream-2-3-13', label: 'Apache SeaTunnel 2.3.13', url: 'https://github.com/apache/seatunnel.git', ref: '2.3.13', java: '8', maven: '3.9.9']],
+                        SPARK3_3_5_5: [upstream: [id: 'spark-upstream-3-5-5', label: 'Apache Spark 3.5.5', url: 'https://github.com/apache/spark.git', ref: 'v3.5.5', java: '8', maven: '3.9.6']],
+                        SPARK4_4_1_1: [upstream: [id: 'spark-upstream-4-1-1', label: 'Apache Spark 4.1.1', url: 'https://github.com/apache/spark.git', ref: 'v4.1.1', java: '17', maven: '3.9.11']],
+                        SPARK_RAPIDS_26_02_2: [upstream: [id: 'spark-rapids-upstream-26-02-2', label: 'Spark RAPIDS 26.02.2', url: 'https://github.com/NVIDIA/spark-rapids.git', ref: 'v26.02.2', java: '8', maven: '3.9.9']],
+                        TRINO_472: [upstream: [id: 'trino-upstream-472', label: 'Trino 472', url: 'https://github.com/trinodb/trino.git', ref: '472', java: '23', maven: '3.9.12']],
+                        TRINO_481: [upstream: [id: 'trino-upstream-481', label: 'Trino 481', url: 'https://github.com/trinodb/trino.git', ref: '481', java: '25', maven: '3.9.12']],
+                        TRINO_GATEWAY_17: [upstream: [id: 'trino-gateway-upstream-17', label: 'Trino Gateway 17', url: 'https://github.com/trinodb/trino-gateway.git', ref: '17', java: '25', maven: '3.9.12']],
+                        YUNIKORN: [upstream: [id: 'yunikorn-upstream-1-10-0', label: 'Apache YuniKorn 1.10.0', url: 'https://github.com/apache/yunikorn-core.git', ref: 'v1.10.0', java: '', maven: '']],
                     ]
 
                     def flavor = params.FLAVOR

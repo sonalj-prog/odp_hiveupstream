@@ -133,6 +133,9 @@ EOF
     (PROJECT=jupyterhub-upstream-5-5-0; [ "$(jupyterhub_version)" = "5.5.0" ]) || die "jupyterhub_version should map 5-5-0 to 5.5.0"
     (PROJECT=celeborn-upstream-0-6-2; maven_component_project) || die "Celeborn should be a Maven component"
     (PROJECT=flink-upstream-2-2-1; maven_component_project) || die "Flink should be a Maven component"
+    (PROJECT=spark-upstream-3-5-5; maven_component_project) || die "Spark should be a Maven component"
+    (PROJECT=yunikorn-upstream-1-10-0; yunikorn_project) || die "YuniKorn should be the Go component"
+    if (PROJECT=yunikorn-upstream-1-10-0; maven_component_project); then die "YuniKorn must not be a Maven component"; fi
     (PROJECT=gravitino-upstream-1-3-0; gradle_component_project) || die "Gravitino should be a Gradle component"
     (PROJECT=clickhouse-upstream-25-5-4-38; clickhouse_project) || die "ClickHouse should be the ClickHouse component"
     if (PROJECT=airflow-odp-3-2-2; maven_component_project); then die "Airflow must not be a Maven component"; fi
@@ -421,6 +424,9 @@ require_local_env() {
         nifi-upstream-1-28-1|nifi-upstream-2-7-2) ;;
         ranger-upstream-2-5-0|ranger-upstream-2-9-0) ;;
         seatunnel-upstream-2-3-13) ;;
+        spark-upstream-3-5-5|spark-upstream-4-1-1|spark-rapids-upstream-26-02-2) ;;
+        trino-upstream-472|trino-upstream-481|trino-gateway-upstream-17) ;;
+        yunikorn-upstream-1-10-0) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
         registry-upstream-1-0-0-rc2) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
@@ -658,6 +664,10 @@ remote_bootstrap_tools() {
         clickhouse_bootstrap_tools
         return
     fi
+    if yunikorn_project; then
+        yunikorn_bootstrap_tools
+        return
+    fi
     # Gradle components (Gravitino) set no Maven version, so Maven is optional here.
     : "${REQUIRED_JAVA_MAJOR:?}"
     local tools="$HOME/hive-ci-tools"
@@ -798,6 +808,10 @@ remote_verify_tools() {
     fi
     if clickhouse_project; then
         clickhouse_verify_tools
+        return
+    fi
+    if yunikorn_project; then
+        yunikorn_verify_tools
         return
     fi
     : "${REMOTE_ROOT:?}" "${REQUIRED_JAVA_MAJOR:?}"
@@ -1171,6 +1185,10 @@ remote_build() {
     fi
     if kafka_project; then
         kafka_build
+        return
+    fi
+    if yunikorn_project; then
+        yunikorn_build
         return
     fi
     if maven_component_project; then
@@ -1884,6 +1902,7 @@ maven_component_project() {
     case "${PROJECT:-}" in
         celeborn-upstream-*|flink-upstream-*|zookeeper-upstream-*) return 0 ;;
         nifi-upstream-*|ranger-upstream-*|seatunnel-upstream-*) return 0 ;;
+        spark-upstream-*|spark-rapids-upstream-*|trino-upstream-*|trino-gateway-upstream-*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -1908,6 +1927,10 @@ jupyterhub_project() {
 
 clickhouse_project() {
     [ "${PROJECT:-}" = "clickhouse-upstream-25-5-4-38" ]
+}
+
+yunikorn_project() {
+    [ "${PROJECT:-}" = "yunikorn-upstream-1-10-0" ]
 }
 
 # jupyterhub-upstream-5-5-0 -> 5.5.0
@@ -1964,6 +1987,12 @@ maven_component_build() {
         case "$PROJECT" in
             # The full Flink unit suite runs for many hours. The default is flink-core.
             flink-upstream-*) COMPONENT_TOKENS=(flink-core) ;;
+            # Core, SQL, and MLlib run for many hours. These modules have unit tests and finish in one batch.
+            spark-upstream-*) COMPONENT_TOKENS=(common/sketch common/kvstore common/network-common common/unsafe launcher) ;;
+            spark-rapids-upstream-*) COMPONENT_TOKENS=(udf-compiler) ;;
+            trino-upstream-*) COMPONENT_TOKENS=(core/trino-spi core/trino-parser lib/trino-array client/trino-client) ;;
+            trino-gateway-upstream-*) COMPONENT_TOKENS=(gateway-ha) ;;
+            seatunnel-upstream-*) COMPONENT_TOKENS=(seatunnel-common seatunnel-api seatunnel-connectors-v2/connector-fake seatunnel-connectors-v2/connector-assert seatunnel-connectors-v2/connector-console) ;;
         esac
     fi
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
@@ -1979,7 +2008,11 @@ maven_component_build() {
     common+=(--settings="$settings")
     printf 'Maven Central is served by https://repo1.acceldata.dev/repository/odp-central/ for this run.\n'
     : > "$results/maven-command.txt"
-    export MAVEN_OPTS="${MAVEN_OPTS:--Xmx2g}"
+    case "$PROJECT" in
+        spark-upstream-*|spark-rapids-upstream-*|trino-upstream-*|trino-gateway-upstream-*)
+            export MAVEN_OPTS="${MAVEN_OPTS:--Xmx4g}" ;;
+        *) export MAVEN_OPTS="${MAVEN_OPTS:--Xmx2g}" ;;
+    esac
     printf 'Component %s with Maven %s on Java %s. Modules: %s\n' \
         "$PROJECT" "$REQUIRED_MAVEN_VERSION" "$REQUIRED_JAVA_MAJOR" "${modules:-whole reactor}"
     printf 'Phase 1: install without tests.\n'
@@ -2143,6 +2176,162 @@ gravitino_build() {
         printf 'No unit test case was reported. The run is not a pass.\n'
         exit 1
     fi
+}
+
+# YuniKorn core is a Go module. Upstream has no version in the component table,
+# so this tracks the latest release tag, v1.10.0, which requires Go 1.26.
+install_pinned_go() {
+    local tools="$1" arch triple expected archive actual dest
+    dest="$tools/go-1.26.0"
+    if [ -x "$dest/bin/go" ]; then
+        printf 'Reusing Go 1.26.0 at %s\n' "$dest"
+        return 0
+    fi
+    arch=$(uname -m)
+    case "$arch" in
+        x86_64) triple=amd64; expected=aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235 ;;
+        aarch64) triple=arm64; expected=bd03b694903d126c588c378e72d3545549935d3982635ba3f7a964c9fa23fe3b9 ;;
+        *) die "No Go build for architecture $arch" ;;
+    esac
+    printf 'Installing Go 1.26.0 under %s\n' "$dest"
+    archive="$tools/go1.26.0.linux-${triple}.tar.gz"
+    curl -fsSL --retry 5 --retry-delay 10 --retry-connrefused -o "$archive" \
+        "https://go.dev/dl/go1.26.0.linux-${triple}.tar.gz" \
+        || die "Could not download Go 1.26.0. Allow outbound HTTPS to go.dev."
+    actual=$(file_sha256 "$archive")
+    [ "$actual" = "$expected" ] || die "Go archive checksum mismatch; refusing to install"
+    rm -rf "$dest"
+    mkdir -p "$dest"
+    tar -xzf "$archive" -C "$dest" --strip-components=1
+    rm -f "$archive"
+    [ -x "$dest/bin/go" ] || die "Go 1.26.0 did not install a go binary"
+}
+
+yunikorn_bootstrap_tools() {
+    : "${REMOTE_ROOT:?}"
+    local tools="$HOME/hive-ci-tools" env_file="$REMOTE_ROOT/tools-env.sh" git_bin=""
+    mkdir -p "$tools"
+    exec 9>"$tools/.bootstrap.lock"
+    if command -v flock >/dev/null 2>&1; then
+        flock 9
+    fi
+    command -v curl >/dev/null 2>&1 || die "curl is required on the target to download Go"
+    command -v tar >/dev/null 2>&1 || die "tar is required on the target"
+    install_pinned_go "$tools"
+    if ! command -v git >/dev/null 2>&1; then
+        if ! try_package_git; then
+            install_user_git "$tools"
+        fi
+        hash -r
+        command -v git >/dev/null 2>&1 || die "git is still not on PATH"
+    fi
+    git_bin=$(dirname "$(abs_bin git)")
+    if command -v flock >/dev/null 2>&1; then
+        flock -u 9
+    fi
+    exec 9>&-
+    umask 077
+    {
+        printf 'export GOROOT=%q\n' "$tools/go-1.26.0"
+        printf 'export PATH=%q:%q:"$PATH"\n' "$tools/go-1.26.0/bin" "$git_bin"
+        printf 'export GOPROXY=%q\n' "https://proxy.golang.org,direct"
+    } > "$env_file"
+    # shellcheck disable=SC1090
+    . "$env_file"
+    hash -r
+    go version
+    printf 'Tool bootstrap finished. Environment file: %s\n' "$env_file"
+}
+
+yunikorn_verify_tools() {
+    : "${REMOTE_ROOT:?}"
+    mkdir -p "$REMOTE_ROOT/results"
+    command -v go >/dev/null 2>&1 || die "go is not on PATH"
+    local ver
+    ver=$(go env GOVERSION 2>/dev/null || go version)
+    printf 'go_version=%s\n' "$ver"
+    case "$ver" in
+        go1.26*|go1.27*) ;;
+        *) die "Go 1.26 or newer is required for YuniKorn 1.10.0. Found ${ver}." ;;
+    esac
+    printf 'Tools accepted: %s\n' "$ver"
+}
+
+# Matches upstream `make test` without -race, so a C compiler is not required.
+# Test failures stay in the JUnit XML. The build fails only when no test ran.
+yunikorn_build() {
+    : "${REMOTE_ROOT:?}"
+    local src="$REMOTE_ROOT/source" results="$REMOTE_ROOT/results" rc=0 count_rc=0
+    mkdir -p "$results/surefire-reports"
+    printf '1\n' > "$results/build-exit-code"
+    [ -f "$src/go.mod" ] || die "YuniKorn source was not checked out"
+    export DEADLOCK_DETECTION_ENABLED=true
+    export DEADLOCK_TIMEOUT_SECONDS=10
+    export DEADLOCK_EXIT=true
+    printf 'go test -tags deadlock ./pkg/...\n' > "$results/go-command.txt"
+    set +e
+    ( cd "$src" && go test -json -count=1 -tags deadlock ./pkg/... ) > "$results/go-test.json"
+    rc=$?
+    set -e
+    printf 'go test exit code: %s\n' "$rc"
+    python3 - "$results/go-test.json" "$results/surefire-reports/TEST-yunikorn.xml" << 'PY'
+import json, sys
+src, dest = sys.argv[1], sys.argv[2]
+cases = {}
+order = []
+for line in open(src, encoding="utf-8", errors="replace"):
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        ev = json.loads(line)
+    except Exception:
+        continue
+    name = ev.get("Test")
+    if not name:
+        continue
+    key = (ev.get("Package") or "", name)
+    act = ev.get("Action")
+    if key not in cases:
+        cases[key] = {"pkg": key[0], "name": name, "out": [], "status": "", "time": 0}
+        order.append(key)
+    rec = cases[key]
+    if act == "output":
+        rec["out"].append(ev.get("Output") or "")
+    elif act in ("pass", "fail", "skip"):
+        rec["status"] = act
+        rec["time"] = ev.get("Elapsed") or 0
+
+def esc(s):
+    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+rows = []
+failed = skipped = 0
+for key in order:
+    rec = cases[key]
+    body = ""
+    if rec["status"] == "fail" or rec["status"] == "":
+        failed += 1
+        body = "<failure message=\"failed\">%s</failure>" % esc("".join(rec["out"])[-4000:])
+    elif rec["status"] == "skip":
+        skipped += 1
+        body = "<skipped/>"
+    rows.append('<testcase classname="%s" name="%s" time="%s">%s</testcase>' % (
+        esc(rec["pkg"]), esc(rec["name"]), rec["time"], body))
+open(dest, "w", encoding="utf-8").write(
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<testsuite name="yunikorn" tests="%d" failures="%d" skipped="%d">\n%s\n</testsuite>\n' % (
+        len(rows), failed, skipped, "\n".join(rows)))
+print("go junit cases=%d failures=%d skipped=%d" % (len(rows), failed, skipped))
+PY
+    component_count_tests "$results/surefire-reports" || count_rc=1
+    if [ "$count_rc" = "0" ]; then
+        printf '0\n' > "$results/build-exit-code"
+        return 0
+    fi
+    printf '%s\n' "${rc:-1}" > "$results/build-exit-code"
+    printf 'No YuniKorn unit test case was reported.\n'
+    exit 1
 }
 
 # Installs the pinned uv under $1/uv-<version> when it is missing. Sets PINNED_UV_DIR.
