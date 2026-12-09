@@ -129,58 +129,67 @@ pipeline {
             steps {
                 checkout scm
                 script {
-                    def componentMap = [
-                        HIVE_4_1_0          : ['hive'],
-                        PINOT               : ['pinot'],
-                        HBASE_2_6           : ['hbase'],
-                        AIRFLOW_2_8_3       : ['airflow'],
-                        AIRFLOW_3_2_2       : ['airflow'],
-                        CELEBORN_0_6_2      : ['celeborn'],
-                        CELEBORN_0_6_3      : ['celeborn'],
-                        FLINK_1_19_1        : ['flink'],
-                        FLINK_2_2_1         : ['flink'],
-                        GRAVITINO_1_3_0     : ['gravitino'],
-                        JUPYTERHUB_5_2_1    : ['jupyterhub'],
-                        JUPYTERHUB_5_5_0    : ['jupyterhub'],
-                        RANGER_2_5_0        : ['ranger'],
-                        RANGER_2_9_0        : ['ranger'],
-                        ZOOKEEPER_3_8_4     : ['zookeeper'],
-                        ZOOKEEPER_3_8_6     : ['zookeeper'],
-                        HADOOP              : ['hadoop'],
-                        TEZ                 : ['tez'],
-                        DRUID               : ['druid'],
-                        KNOX                : ['knox'],
-                        KAFKA               : ['kafka'],
-                        KAFKA3_3_7_2        : ['kafka3'],
-                        KAFKA3_3_9_2        : ['kafka3'],
-                        KAFKA4_4_3_0        : ['kafka4'],
-                        MLFLOW_3_16_0       : ['mlflow'],
-                        NIFI_1_28_1         : ['nifi'],
-                        NIFI2_2_7_2         : ['nifi2'],
-                        REGISTRY_1_0_0      : ['registry'],
-                        SEATUNNEL_2_3_13    : ['seatunnel'],
-                        SPARK3_3_5_5        : ['spark3'],
-                        SPARK4_4_1_1        : ['spark4'],
-                        SPARK_RAPIDS_26_02_2: ['spark-rapids'],
-                        SPARK_OPERATOR      : ['spark-operator'],
-                        TRINO_472           : ['trino'],
-                        TRINO_481           : ['trino'],
-                        TRINO_GATEWAY_17    : ['trino-gateway'],
-                        YUNIKORN            : ['yunikorn-core', 'yunikorn-k8shim'],
-                        POLARIS             : ['polaris'],
-                        CLICKHOUSE_25_5_4_38: ['clickhouse'],
+                    // hive-ci.sh is the driver that SSHs to the typed IP and runs the tests.
+                    // test-utilities --backend native_ssh still refuses live SSH.
+                    def hiveProjects = [
+                        HIVE_4_1_0: [
+                            upstream: [id: 'hive-upstream', label: 'Apache Hive 4.1.0', url: 'https://github.com/apache/hive.git', ref: 'rel/release-4.1.0', java: '17', maven: '3.9.16'],
+                            odp: [id: 'odp-upstream-hive', label: 'Acceldata ODP Hive', url: 'https://github.com/acceldata-io/hive.git', ref: 'ODP-main', java: '17', maven: '3.9.16'],
+                        ],
+                        PINOT: [
+                            upstream: [id: 'pinot-upstream', label: 'Apache Pinot', url: 'https://github.com/apache/pinot.git', ref: 'master', java: '25', maven: '3.10.0'],
+                            odp: [id: 'pinot-odp', label: 'Acceldata ODP Pinot', url: 'https://github.com/acceldata-io/pinot.git', ref: 'ODP-main', java: '17', maven: '3.9.12'],
+                        ],
+                        HBASE_2_6: [
+                            upstream: [id: 'hbase-upstream', label: 'Apache HBase 2.6', url: 'https://github.com/apache/hbase.git', ref: 'branch-2.6', java: '8', maven: '3.9.6'],
+                            odp: [id: 'hbase-odp', label: 'Acceldata ODP HBase', url: 'https://github.com/acceldata-io/hbase.git', ref: 'ODP-main', java: '8', maven: '3.9.6'],
+                        ],
+                        AIRFLOW_2_8_3: [
+                            upstream: [id: 'airflow-upstream-2-8-3', label: 'Apache Airflow 2.8.3', url: 'https://github.com/apache/airflow.git', ref: '2.8.3', java: '', maven: ''],
+                            odp: [id: 'airflow-odp-2-8-3', label: 'Acceldata ODP Airflow 2.8.3', url: 'https://github.com/acceldata-io/airflow.git', ref: 'ODP-main', java: '', maven: ''],
+                        ],
+                        AIRFLOW_3_2_2: [
+                            upstream: [id: 'airflow-upstream-3-2-2', label: 'Apache Airflow 3.2.2', url: 'https://github.com/apache/airflow.git', ref: '3.2.2', java: '', maven: ''],
+                            odp: [id: 'airflow-odp-3-2-2', label: 'Acceldata ODP Airflow 3.2.2', url: 'https://github.com/acceldata-io/airflow.git', ref: 'ODP-main-3.2.2', java: '', maven: ''],
+                        ],
+                        CELEBORN_0_6_2: [upstream: [id: 'celeborn-upstream-0-6-2', label: 'Apache Celeborn 0.6.2', url: 'https://github.com/apache/celeborn.git', ref: 'v0.6.2', java: '8', maven: '3.9.9']],
+                        CELEBORN_0_6_3: [upstream: [id: 'celeborn-upstream-0-6-3', label: 'Apache Celeborn 0.6.3', url: 'https://github.com/apache/celeborn.git', ref: 'v0.6.3', java: '8', maven: '3.9.9']],
+                        FLINK_1_19_1: [upstream: [id: 'flink-upstream-1-19-1', label: 'Apache Flink 1.19.1', url: 'https://github.com/apache/flink.git', ref: 'release-1.19.1', java: '8', maven: '3.8.6']],
+                        FLINK_2_2_1: [upstream: [id: 'flink-upstream-2-2-1', label: 'Apache Flink 2.2.1', url: 'https://github.com/apache/flink.git', ref: 'release-2.2.1', java: '17', maven: '3.8.6']],
+                        GRAVITINO_1_3_0: [upstream: [id: 'gravitino-upstream-1-3-0', label: 'Apache Gravitino 1.3.0', url: 'https://github.com/apache/gravitino.git', ref: 'v1.3.0', java: '17', maven: '']],
+                        JUPYTERHUB_5_2_1: [upstream: [id: 'jupyterhub-upstream-5-2-1', label: 'JupyterHub 5.2.1', url: 'https://github.com/jupyterhub/jupyterhub.git', ref: '5.2.1', java: '', maven: '']],
+                        JUPYTERHUB_5_5_0: [upstream: [id: 'jupyterhub-upstream-5-5-0', label: 'JupyterHub 5.5.0', url: 'https://github.com/jupyterhub/jupyterhub.git', ref: '5.5.0', java: '', maven: '']],
+                        CLICKHOUSE_25_5_4_38: [upstream: [id: 'clickhouse-upstream-25-5-4-38', label: 'ClickHouse 25.5.4.38', url: 'https://github.com/ClickHouse/ClickHouse.git', ref: 'v25.5.4.38-stable', java: '', maven: '']],
                     ]
 
-                    def chosen = [] as LinkedHashSet
-                    componentMap.each { paramName, ids ->
-                        if (params[paramName]) {
-                            ids.each { chosen.add(it) }
+                    def flavor = params.FLAVOR
+                    def chosen = []
+                    def unsupported = []
+                    params.keySet().each { paramName ->
+                        if (!(params[paramName] instanceof Boolean) || !params[paramName]) {
+                            return
                         }
+                        if (['RHEL8', 'RHEL9', 'RHEL10', 'UBUNTU20', 'UBUNTU22'].contains(paramName)) {
+                            return
+                        }
+                        def entry = hiveProjects[paramName]
+                        if (!entry) {
+                            unsupported.add(paramName)
+                            return
+                        }
+                        def spec = entry[flavor] ?: entry.upstream ?: entry.odp
+                        if (!spec) {
+                            unsupported.add(paramName)
+                            return
+                        }
+                        chosen.add(spec)
                     }
-                    if (chosen.isEmpty()) {
+                    if (!chosen && unsupported) {
+                        error("No hive-ci driver for: ${unsupported.join(', ')}")
+                    }
+                    if (!chosen) {
                         error('Select at least one component checkbox.')
                     }
-                    def components = chosen.join(',')
 
                     def osDefs = [
                         [param: 'RHEL8', ipParam: 'RHEL8_IP', os: 'rhel8', label: 'RHEL 8'],
@@ -206,7 +215,6 @@ pipeline {
                         error('Select at least one OS and type its IP.')
                     }
 
-                    def flavor = params.FLAVOR
                     def release = (params.RELEASE ?: '').trim() ?: '3.3.6.6'
                     def gitBranch = (params.GIT_BRANCH ?: '').trim()
                     def tests = params.TESTS ?: ''
@@ -216,53 +224,75 @@ pipeline {
                     if (!sshPem) {
                         error('SSH_PEM is empty. Paste the private key PEM for the typed IP.')
                     }
-                    def branchFlag = (flavor == 'odp' && gitBranch) ? "--component-branch '${gitBranch}'" : ''
+                    if (flavor == 'odp' && gitBranch) {
+                        chosen.each { spec ->
+                            if (spec.id.startsWith('odp-') || spec.id.startsWith('pinot-odp') || spec.id.startsWith('hbase-odp') || spec.id.startsWith('airflow-odp')) {
+                                spec.ref = gitBranch
+                            }
+                        }
+                    }
 
                     def keyFile = "${env.WORKSPACE}/.ssh_key_${env.BUILD_NUMBER}.pem"
                     try {
                         writeFile file: keyFile, text: sshPem + "\n"
                         sh "chmod 600 '${keyFile}'"
+                        def failed = []
                         for (def item : selected) {
-                            stage("${item.label} ${flavor}") {
-                                withCredentials([string(credentialsId: 'odp-ops-github-token', variable: 'GITHUB_TOKEN')]) {
-                                    sh """
+                            for (def spec : chosen) {
+                                def label = "${spec.label} on ${item.label}"
+                                def stateDir = "${env.WORKSPACE}/run/${spec.id}-${item.os}"
+                                def resultsDir = "${env.WORKSPACE}/results/${spec.id}-${item.os}"
+                                stage(label) {
+                                    def rc = sh(script: """
 set -euo pipefail
-set +x
-if [ ! -f odp_unit_test/execute_unit_tests.py ]; then
-  rm -rf odp_unit_test
-  ASKPASS=\$(mktemp)
-  trap 'rm -f "\$ASKPASS"' EXIT
-  cat > "\$ASKPASS" << 'EOS'
-#!/bin/sh
-case "\$1" in
-  *Username*) printf '%s\\n' "x-access-token" ;;
-  *) printf '%s\\n' "\$GITHUB_TOKEN" ;;
-esac
-EOS
-  chmod 700 "\$ASKPASS"
-  GIT_ASKPASS="\$ASKPASS" GIT_TERMINAL_PROMPT=0 \\
-    git clone --depth 1 -b feature/odp-unit-test-platform https://github.com/acceldata-io/test-utilities.git odp_unit_test
-fi
-cd odp_unit_test
-python3 execute_unit_tests.py \\
-  --components '${components}' \\
-  --jenkins-id '${env.BUILD_NUMBER}' \\
-  --rp-upload false \\
-  --release '${release}' \\
-  --flavor '${flavor}' \\
-  --backend native_ssh \\
-  --os '${item.os}' \\
-  --native-host '${item.ip}' \\
-  --native-user '${sshUser}' \\
-  --native-identity '${keyFile}' \\
-  --use-docker false \\
-  ${branchFlag} \\
-  --tests '${tests}'
-"""
+export SSH_KEY='${keyFile}'
+export PROJECT='${spec.id}'
+export OS='${item.os}'
+export CLUSTER_IP='${item.ip}'
+export SSH_USER='${sshUser}'
+export SSH_PORT='${sshPort}'
+export REQUIRED_JAVA_MAJOR='${spec.java}'
+export REQUIRED_MAVEN_VERSION='${spec.maven}'
+export AIRFLOW_TEST_PATHS='${tests}'
+export COMPONENT_TEST_MODULES='${tests}'
+export REPO_URL='${spec.url}'
+export REPO_REF='${spec.ref}'
+export PROJECT_LABEL='${spec.label}'
+export OS_LABEL='${item.label}'
+export STATE_DIR='${stateDir}'
+export LOCAL_RESULTS='${resultsDir}'
+export BUILD_TAG='${env.BUILD_TAG}'
+driver='${env.WORKSPACE}/scripts/hive-ci.sh'
+cleanup() { bash "\$driver" cleanup || true; }
+trap cleanup EXIT
+bash "\$driver" connect
+bash "\$driver" check-os
+bash "\$driver" bootstrap-tools
+bash "\$driver" verify-tools
+bash "\$driver" checkout
+set +e
+bash "\$driver" build
+build_rc=\$?
+set -e
+bash "\$driver" pack || true
+exit "\$build_rc"
+""", returnStatus: true)
+                                    if (rc != 0) {
+                                        failed.add("${label} (exit ${rc})")
+                                        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+                                            error("${label} failed with exit ${rc}. Reports are under results/${spec.id}-${item.os}.")
+                                        }
+                                    }
                                 }
                             }
                         }
-                        } finally {
+                        if (unsupported) {
+                            error("These checkboxes have no hive-ci driver yet: ${unsupported.join(', ')}")
+                        }
+                        if (failed) {
+                            error("Unit tests failed: ${failed.join('; ')}")
+                        }
+                    } finally {
                         sh "rm -f '${keyFile}'"
                     }
                 }
