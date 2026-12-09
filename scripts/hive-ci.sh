@@ -417,6 +417,7 @@ require_local_env() {
         airflow-odp-2-8-3|airflow-upstream-2-8-3|airflow-odp-3-2-2|airflow-upstream-3-2-2) ;;
         celeborn-upstream-0-6-2|celeborn-upstream-0-6-3|flink-upstream-1-19-1|flink-upstream-2-2-1) ;;
         zookeeper-upstream-3-8-4|zookeeper-upstream-3-8-6) ;;
+        kafka-upstream-2-8-2) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
         *) die "Unknown PROJECT '$PROJECT'" ;;
@@ -1164,6 +1165,10 @@ remote_build() {
         gravitino_build
         return
     fi
+    if kafka_project; then
+        kafka_build
+        return
+    fi
     if maven_component_project; then
         maven_component_build
         return
@@ -1882,6 +1887,10 @@ gradle_component_project() {
     [ "${PROJECT:-}" = "gravitino-upstream-1-3-0" ]
 }
 
+kafka_project() {
+    [ "${PROJECT:-}" = "kafka-upstream-2-8-2" ]
+}
+
 jupyterhub_project() {
     case "${PROJECT:-}" in
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) return 0 ;;
@@ -1919,7 +1928,7 @@ component_collect_reports() {
         rel="${file#"$src"/}"
         mkdir -p "$dest/$(dirname "$rel")"
         cp "$file" "$dest/$rel"
-    done < <(find "$src" -type f -name 'TEST-*.xml' \( -path '*/target/surefire-reports/*' -o -path '*/target/test-reports/*' -o -path '*/build/test-results/test/*' \))
+    done < <(find "$src" -type f -name 'TEST-*.xml' \( -path '*/target/surefire-reports/*' -o -path '*/target/test-reports/*' -o -path '*/build/test-results/*' \))
 }
 
 # Succeeds only when the reports in $1 contain at least one test case. A tool
@@ -1990,6 +1999,35 @@ maven_component_build() {
     component_count_tests "$results/surefire-reports" || count_rc=1
     if [ "$mvn_rc" != "0" ]; then
         exit "$mvn_rc"
+    fi
+    if [ "$count_rc" != "0" ]; then
+        printf '1\n' > "$results/build-exit-code"
+        printf 'No unit test case was reported. The run is not a pass.\n'
+        exit 1
+    fi
+}
+
+# Kafka 2.8.2 (Gradle). unitTest is the project's unit-test task and excludes
+# integration categories. Reports land under build/test-results/unitTest.
+kafka_build() {
+    : "${REMOTE_ROOT:?}"
+    local src="$REMOTE_ROOT/source" results="$REMOTE_ROOT/results"
+    local log="$results/gradle-build.log" rc=0 count_rc=0
+    mkdir -p "$results"
+    printf '1\n' > "$results/build-exit-code"
+    chmod +x "$src/gradlew" 2>/dev/null || true
+    printf 'Kafka 2.8.2 unitTest on Java %s\n' "${REQUIRED_JAVA_MAJOR:-11}"
+    set +e
+    (
+        cd "$src" && ./gradlew unitTest --no-daemon --continue --console=plain
+    ) 2>&1 | tee "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    printf '%s\n' "$rc" > "$results/build-exit-code"
+    component_collect_reports
+    component_count_tests "$results/surefire-reports" || count_rc=1
+    if [ "$rc" != "0" ]; then
+        exit "$rc"
     fi
     if [ "$count_rc" != "0" ]; then
         printf '1\n' > "$results/build-exit-code"

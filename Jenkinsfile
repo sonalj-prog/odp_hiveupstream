@@ -137,7 +137,7 @@ pipeline {
                             odp: [id: 'odp-upstream-hive', label: 'Acceldata ODP Hive', url: 'https://github.com/acceldata-io/hive.git', ref: 'ODP-main', java: '17', maven: '3.9.16'],
                         ],
                         PINOT: [
-                            upstream: [id: 'pinot-upstream', label: 'Apache Pinot', url: 'https://github.com/apache/pinot.git', ref: 'master', java: '25', maven: '3.10.0'],
+                            upstream: [id: 'pinot-upstream', label: 'Apache Pinot 1.4.0', url: 'https://github.com/apache/pinot.git', ref: 'release-1.4.0', java: '11', maven: '3.9.9'],
                             odp: [id: 'pinot-odp', label: 'Acceldata ODP Pinot', url: 'https://github.com/acceldata-io/pinot.git', ref: 'ODP-main', java: '17', maven: '3.9.12'],
                         ],
                         HBASE_2_6: [
@@ -161,6 +161,7 @@ pipeline {
                         JUPYTERHUB_5_5_0: [upstream: [id: 'jupyterhub-upstream-5-5-0', label: 'JupyterHub 5.5.0', url: 'https://github.com/jupyterhub/jupyterhub.git', ref: '5.5.0', java: '', maven: '']],
                         ZOOKEEPER_3_8_4: [upstream: [id: 'zookeeper-upstream-3-8-4', label: 'Apache ZooKeeper 3.8.4', url: 'https://github.com/apache/zookeeper.git', ref: 'release-3.8.4', java: '8', maven: '3.9.9']],
                         ZOOKEEPER_3_8_6: [upstream: [id: 'zookeeper-upstream-3-8-6', label: 'Apache ZooKeeper 3.8.6', url: 'https://github.com/apache/zookeeper.git', ref: 'release-3.8.6', java: '8', maven: '3.9.9']],
+                        KAFKA: [upstream: [id: 'kafka-upstream-2-8-2', label: 'Apache Kafka 2.8.2', url: 'https://github.com/apache/kafka.git', ref: '2.8.2', java: '11', maven: '']],
                         CLICKHOUSE_25_5_4_38: [upstream: [id: 'clickhouse-upstream-25-5-4-38', label: 'ClickHouse 25.5.4.38', url: 'https://github.com/ClickHouse/ClickHouse.git', ref: 'v25.5.4.38-stable', java: '', maven: '']],
                     ]
 
