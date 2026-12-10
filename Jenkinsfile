@@ -86,6 +86,17 @@ pipeline {
         booleanParam(name: 'POLARIS', defaultValue: false, description: 'Polaris')
         booleanParam(name: 'CLICKHOUSE_25_5_4_38', defaultValue: false, description: 'ClickHouse (25.5.4.38 / 26.3.15.1, CMake/gtest)')
 
+        // --- Upstream Main-Branch Components (Wave 1) ---
+        booleanParam(name: 'MAIN_CAMEL_KAFKA_CONNECTOR', defaultValue: false, description: 'Apache Camel Kafka Connector (main)')
+        booleanParam(name: 'MAIN_DRUID', defaultValue: false, description: 'Apache Druid (master)')
+        booleanParam(name: 'MAIN_FLINK', defaultValue: false, description: 'Apache Flink (master)')
+        booleanParam(name: 'MAIN_HADOOP', defaultValue: false, description: 'Apache Hadoop (trunk)')
+        booleanParam(name: 'MAIN_HBASE', defaultValue: false, description: 'Apache HBase (master)')
+        booleanParam(name: 'MAIN_HBASE_CONNECTORS', defaultValue: false, description: 'Apache HBase Connectors (master)')
+        booleanParam(name: 'MAIN_HIVE', defaultValue: false, description: 'Apache Hive (master)')
+        booleanParam(name: 'MAIN_HUDI', defaultValue: false, description: 'Apache Hudi (master)')
+        booleanParam(name: 'MAIN_KAFKA_CONNECT_HDFS', defaultValue: false, description: 'Kafka Connect HDFS (master)')
+
         // --- Test Scope ---
         string(
             name: 'TESTS',
@@ -176,6 +187,15 @@ pipeline {
                         TRINO_481: [upstream: [id: 'trino-upstream-481', label: 'Trino 481', url: 'https://github.com/trinodb/trino.git', ref: '481', java: '25', maven: '3.9.12']],
                         TRINO_GATEWAY_17: [upstream: [id: 'trino-gateway-upstream-17', label: 'Trino Gateway 17', url: 'https://github.com/trinodb/trino-gateway.git', ref: '17', java: '25', maven: '3.9.12']],
                         YUNIKORN: [upstream: [id: 'yunikorn-upstream-1-10-0', label: 'Apache YuniKorn 1.10.0', url: 'https://github.com/apache/yunikorn-core.git', ref: 'v1.10.0', java: '', maven: '']],
+                        MAIN_CAMEL_KAFKA_CONNECTOR: [upstream: [id: 'main-camel-kafka-connector', label: 'Apache Camel Kafka Connector (main)', url: 'https://github.com/apache/camel-kafka-connector.git', ref: 'main', java: '17', maven: '3.9.12']],
+                        MAIN_DRUID: [upstream: [id: 'main-druid', label: 'Apache Druid (master)', url: 'https://github.com/apache/druid.git', ref: 'master', java: '25', maven: '3.9.12']],
+                        MAIN_FLINK: [upstream: [id: 'main-flink', label: 'Apache Flink (master)', url: 'https://github.com/apache/flink.git', ref: 'master', java: '17', maven: '3.9.16']],
+                        MAIN_HADOOP: [upstream: [id: 'main-hadoop', label: 'Apache Hadoop (trunk)', url: 'https://github.com/apache/hadoop.git', ref: 'trunk', java: '17', maven: '3.9.12']],
+                        MAIN_HBASE: [upstream: [id: 'main-hbase', label: 'Apache HBase (master)', url: 'https://github.com/apache/hbase.git', ref: 'master', java: '17', maven: '3.9.12']],
+                        MAIN_HBASE_CONNECTORS: [upstream: [id: 'main-hbase-connectors', label: 'Apache HBase Connectors (master)', url: 'https://github.com/apache/hbase-connectors.git', ref: 'master', java: '8', maven: '3.9.12']],
+                        MAIN_HIVE: [upstream: [id: 'main-hive', label: 'Apache Hive (master)', url: 'https://github.com/apache/hive.git', ref: 'master', java: '21', maven: '3.9.16']],
+                        MAIN_HUDI: [upstream: [id: 'main-hudi', label: 'Apache Hudi (master)', url: 'https://github.com/apache/hudi.git', ref: 'master', java: '11', maven: '3.9.12']],
+                        MAIN_KAFKA_CONNECT_HDFS: [upstream: [id: 'main-kafka-connect-hdfs', label: 'Kafka Connect HDFS (master)', url: 'https://github.com/confluentinc/kafka-connect-hdfs.git', ref: 'master', java: '11', maven: '3.9.12']],
                     ]
 
                     def flavor = params.FLAVOR

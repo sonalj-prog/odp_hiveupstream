@@ -427,6 +427,7 @@ require_local_env() {
         spark-upstream-3-5-5|spark-upstream-4-1-1|spark-rapids-upstream-26-02-2) ;;
         trino-upstream-472|trino-upstream-481|trino-gateway-upstream-17) ;;
         yunikorn-upstream-1-10-0) ;;
+        main-camel-kafka-connector|main-druid|main-flink|main-hadoop|main-hbase|main-hbase-connectors|main-hive|main-hudi|main-kafka-connect-hdfs) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
         registry-upstream-1-0-0-rc2) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
@@ -1903,6 +1904,7 @@ maven_component_project() {
         celeborn-upstream-*|flink-upstream-*|zookeeper-upstream-*) return 0 ;;
         nifi-upstream-*|ranger-upstream-*|seatunnel-upstream-*) return 0 ;;
         spark-upstream-*|spark-rapids-upstream-*|trino-upstream-*|trino-gateway-upstream-*) return 0 ;;
+        main-*) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -1995,6 +1997,14 @@ maven_component_build() {
             seatunnel-upstream-*) COMPONENT_TOKENS=(seatunnel-common seatunnel-api seatunnel-connectors-v2/connector-fake seatunnel-connectors-v2/connector-assert seatunnel-connectors-v2/connector-console) ;;
             nifi-upstream-*) COMPONENT_TOKENS=(nifi-commons/nifi-utils nifi-commons/nifi-expression-language nifi-commons/nifi-data-provenance-utils) ;;
             ranger-upstream-*) COMPONENT_TOKENS=(agents-common agents-audit agents-cred credentialbuilder intg ranger-common-ha ranger-metrics) ;;
+            main-camel-kafka-connector) COMPONENT_TOKENS=(core) ;;
+            main-druid) COMPONENT_TOKENS=(processing) ;;
+            main-flink) COMPONENT_TOKENS=(flink-core) ;;
+            main-hadoop) COMPONENT_TOKENS=(hadoop-common-project/hadoop-annotations hadoop-common-project/hadoop-auth) ;;
+            main-hbase) COMPONENT_TOKENS=(hbase-common) ;;
+            main-hbase-connectors) COMPONENT_TOKENS=(kafka) ;;
+            main-hive) COMPONENT_TOKENS=(storage-api common) ;;
+            main-hudi) COMPONENT_TOKENS=(hudi-common) ;;
         esac
     fi
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
