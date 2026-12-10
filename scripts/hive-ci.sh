@@ -428,6 +428,7 @@ require_local_env() {
         trino-upstream-472|trino-upstream-481|trino-gateway-upstream-17) ;;
         yunikorn-upstream-1-10-0) ;;
         main-camel-kafka-connector|main-druid|main-flink|main-hadoop|main-hbase|main-hbase-connectors|main-hive|main-hudi|main-kafka-connect-hdfs) ;;
+        main-nifi|main-ambari|main-ambari-infra) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
         registry-upstream-1-0-0-rc2) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
@@ -2005,6 +2006,9 @@ maven_component_build() {
             main-hbase-connectors) COMPONENT_TOKENS=(kafka) ;;
             main-hive) COMPONENT_TOKENS=(storage-api common) ;;
             main-hudi) COMPONENT_TOKENS=(hudi-common) ;;
+            main-nifi) COMPONENT_TOKENS=(nifi-commons/nifi-utils nifi-commons/nifi-expression-language nifi-commons/nifi-data-provenance-utils) ;;
+            main-ambari) COMPONENT_TOKENS=(ambari-utility) ;;
+            main-ambari-infra) COMPONENT_TOKENS=(ambari-infra-solr-client) ;;
         esac
     fi
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then

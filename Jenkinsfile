@@ -97,6 +97,11 @@ pipeline {
         booleanParam(name: 'MAIN_HUDI', defaultValue: false, description: 'Apache Hudi (master)')
         booleanParam(name: 'MAIN_KAFKA_CONNECT_HDFS', defaultValue: false, description: 'Kafka Connect HDFS (master)')
 
+        // --- Upstream Main-Branch Components (Wave 2) ---
+        booleanParam(name: 'MAIN_NIFI', defaultValue: false, description: 'Apache NiFi (main)')
+        booleanParam(name: 'MAIN_AMBARI', defaultValue: false, description: 'Apache Ambari (trunk)')
+        booleanParam(name: 'MAIN_AMBARI_INFRA', defaultValue: false, description: 'Apache Ambari Infra (master)')
+
         // --- Test Scope ---
         string(
             name: 'TESTS',
@@ -196,6 +201,9 @@ pipeline {
                         MAIN_HIVE: [upstream: [id: 'main-hive', label: 'Apache Hive (master)', url: 'https://github.com/apache/hive.git', ref: 'master', java: '21', maven: '3.9.16']],
                         MAIN_HUDI: [upstream: [id: 'main-hudi', label: 'Apache Hudi (master)', url: 'https://github.com/apache/hudi.git', ref: 'master', java: '11', maven: '3.9.12']],
                         MAIN_KAFKA_CONNECT_HDFS: [upstream: [id: 'main-kafka-connect-hdfs', label: 'Kafka Connect HDFS (master)', url: 'https://github.com/confluentinc/kafka-connect-hdfs.git', ref: 'master', java: '11', maven: '3.9.12']],
+                        MAIN_NIFI: [upstream: [id: 'main-nifi', label: 'Apache NiFi (main)', url: 'https://github.com/apache/nifi.git', ref: 'main', java: '21', maven: '3.9.11']],
+                        MAIN_AMBARI: [upstream: [id: 'main-ambari', label: 'Apache Ambari (trunk)', url: 'https://github.com/apache/ambari.git', ref: 'trunk', java: '17', maven: '3.9.9']],
+                        MAIN_AMBARI_INFRA: [upstream: [id: 'main-ambari-infra', label: 'Apache Ambari Infra (master)', url: 'https://github.com/apache/ambari-infra.git', ref: 'master', java: '8', maven: '3.9.9']],
                     ]
 
                     def flavor = params.FLAVOR
