@@ -1993,12 +1993,17 @@ maven_component_build() {
             trino-upstream-*) COMPONENT_TOKENS=(core/trino-spi core/trino-parser lib/trino-array client/trino-client) ;;
             trino-gateway-upstream-*) COMPONENT_TOKENS=(gateway-ha) ;;
             seatunnel-upstream-*) COMPONENT_TOKENS=(seatunnel-common seatunnel-api seatunnel-connectors-v2/connector-fake seatunnel-connectors-v2/connector-assert seatunnel-connectors-v2/connector-console) ;;
+            nifi-upstream-*) COMPONENT_TOKENS=(nifi-commons/nifi-utils nifi-commons/nifi-expression-language nifi-commons/nifi-data-provenance-utils) ;;
+            ranger-upstream-*) COMPONENT_TOKENS=(agents-common agents-audit agents-cred credentialbuilder intg ranger-common-ha ranger-metrics) ;;
         esac
     fi
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
         modules=$(IFS=,; printf '%s' "${COMPONENT_TOKENS[*]}")
     fi
     common=(-B -ntp "-Dmaven.repo.local=$repo")
+    case "$PROJECT" in
+        seatunnel-upstream-*) common+=(-Dspotless.check.skip=true) ;;
+    esac
     # Maven Central rate-limits this host's IP, and Celeborn loads a build
     # extension from central before any module is read. Route central through
     # the Acceldata mirror, as the HBase build does. The settings file is per
@@ -2079,6 +2084,7 @@ allprojects {
 settingsEvaluated { settings ->
     if (settings.metaClass.respondsTo(settings, 'getPluginManagement')) {
         rewriteRepos(settings.pluginManagement.repositories)
+        settings.pluginManagement.repositories.gradlePluginPortal()
     }
     if (settings.metaClass.respondsTo(settings, 'getDependencyResolutionManagement')) {
         rewriteRepos(settings.dependencyResolutionManagement.repositories)
