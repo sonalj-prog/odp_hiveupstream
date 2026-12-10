@@ -429,6 +429,7 @@ require_local_env() {
         yunikorn-upstream-1-10-0) ;;
         main-camel-kafka-connector|main-druid|main-flink|main-hadoop|main-hbase|main-hbase-connectors|main-hive|main-hudi|main-kafka-connect-hdfs) ;;
         main-nifi|main-ambari|main-ambari-infra) ;;
+        main-kinesis-kafka-connector|main-knox|main-livy|main-bigtop|main-oozie|main-ozone|main-phoenix|main-pinot|main-ranger) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
         registry-upstream-1-0-0-rc2) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
@@ -2009,6 +2010,13 @@ maven_component_build() {
             main-nifi) COMPONENT_TOKENS=(nifi-commons/nifi-utils nifi-commons/nifi-expression-language nifi-commons/nifi-data-provenance-utils) ;;
             main-ambari) COMPONENT_TOKENS=(ambari-utility) ;;
             main-ambari-infra) COMPONENT_TOKENS=(ambari-infra-solr-client) ;;
+            main-knox) COMPONENT_TOKENS=(gateway-util-common gateway-util-configinjector) ;;
+            main-livy) COMPONENT_TOKENS=(api client-common) ;;
+            main-oozie) COMPONENT_TOKENS=(client) ;;
+            main-ozone) COMPONENT_TOKENS=(hadoop-hdds/common) ;;
+            main-phoenix) COMPONENT_TOKENS=(phoenix-core-client) ;;
+            main-pinot) COMPONENT_TOKENS=(pinot-spi) ;;
+            main-ranger) COMPONENT_TOKENS=(agents-common agents-audit agents-cred credentialbuilder intg ranger-common-ha ranger-metrics) ;;
         esac
     fi
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then

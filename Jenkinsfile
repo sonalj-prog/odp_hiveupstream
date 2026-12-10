@@ -101,6 +101,15 @@ pipeline {
         booleanParam(name: 'MAIN_NIFI', defaultValue: false, description: 'Apache NiFi (main)')
         booleanParam(name: 'MAIN_AMBARI', defaultValue: false, description: 'Apache Ambari (trunk)')
         booleanParam(name: 'MAIN_AMBARI_INFRA', defaultValue: false, description: 'Apache Ambari Infra (master)')
+        booleanParam(name: 'MAIN_KINESIS_KAFKA_CONNECTOR', defaultValue: false, description: 'Kinesis Kafka Connector (master)')
+        booleanParam(name: 'MAIN_KNOX', defaultValue: false, description: 'Apache Knox (master)')
+        booleanParam(name: 'MAIN_LIVY', defaultValue: false, description: 'Apache Livy (master)')
+        booleanParam(name: 'MAIN_BIGTOP', defaultValue: false, description: 'Apache Bigtop (master)')
+        booleanParam(name: 'MAIN_OOZIE', defaultValue: false, description: 'Apache Oozie (master)')
+        booleanParam(name: 'MAIN_OZONE', defaultValue: false, description: 'Apache Ozone (master)')
+        booleanParam(name: 'MAIN_PHOENIX', defaultValue: false, description: 'Apache Phoenix (master)')
+        booleanParam(name: 'MAIN_PINOT', defaultValue: false, description: 'Apache Pinot (master)')
+        booleanParam(name: 'MAIN_RANGER', defaultValue: false, description: 'Apache Ranger (master)')
 
         // --- Test Scope ---
         string(
@@ -204,6 +213,15 @@ pipeline {
                         MAIN_NIFI: [upstream: [id: 'main-nifi', label: 'Apache NiFi (main)', url: 'https://github.com/apache/nifi.git', ref: 'main', java: '21', maven: '3.9.11']],
                         MAIN_AMBARI: [upstream: [id: 'main-ambari', label: 'Apache Ambari (trunk)', url: 'https://github.com/apache/ambari.git', ref: 'trunk', java: '17', maven: '3.9.9']],
                         MAIN_AMBARI_INFRA: [upstream: [id: 'main-ambari-infra', label: 'Apache Ambari Infra (master)', url: 'https://github.com/apache/ambari-infra.git', ref: 'master', java: '8', maven: '3.9.9']],
+                        MAIN_KINESIS_KAFKA_CONNECTOR: [upstream: [id: 'main-kinesis-kafka-connector', label: 'Kinesis Kafka Connector (master)', url: 'https://github.com/awslabs/kinesis-kafka-connector.git', ref: 'master', java: '11', maven: '3.9.12']],
+                        MAIN_KNOX: [upstream: [id: 'main-knox', label: 'Apache Knox (master)', url: 'https://github.com/apache/knox.git', ref: 'master', java: '17', maven: '3.9.12']],
+                        MAIN_LIVY: [upstream: [id: 'main-livy', label: 'Apache Livy (master)', url: 'https://github.com/apache/incubator-livy.git', ref: 'master', java: '17', maven: '3.9.12']],
+                        MAIN_BIGTOP: [upstream: [id: 'main-bigtop', label: 'Apache Bigtop (master)', url: 'https://github.com/apache/bigtop.git', ref: 'master', java: '8', maven: '3.9.12']],
+                        MAIN_OOZIE: [upstream: [id: 'main-oozie', label: 'Apache Oozie (master)', url: 'https://github.com/apache/oozie.git', ref: 'master', java: '8', maven: '3.9.12']],
+                        MAIN_OZONE: [upstream: [id: 'main-ozone', label: 'Apache Ozone (master)', url: 'https://github.com/apache/ozone.git', ref: 'master', java: '17', maven: '3.9.12']],
+                        MAIN_PHOENIX: [upstream: [id: 'main-phoenix', label: 'Apache Phoenix (master)', url: 'https://github.com/apache/phoenix.git', ref: 'master', java: '8', maven: '3.9.12']],
+                        MAIN_PINOT: [upstream: [id: 'main-pinot', label: 'Apache Pinot (master)', url: 'https://github.com/apache/pinot.git', ref: 'master', java: '25', maven: '3.9.12']],
+                        MAIN_RANGER: [upstream: [id: 'main-ranger', label: 'Apache Ranger (master)', url: 'https://github.com/apache/ranger.git', ref: 'master', java: '17', maven: '3.9.12']],
                     ]
 
                     def flavor = params.FLAVOR
