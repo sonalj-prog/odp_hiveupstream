@@ -233,7 +233,7 @@ pipeline {
                         MAIN_PHOENIX: [upstream: [id: 'main-phoenix', label: 'Apache Phoenix (master)', url: 'https://github.com/apache/phoenix.git', ref: 'master', java: '8', maven: '3.9.12']],
                         MAIN_PINOT: [upstream: [id: 'main-pinot', label: 'Apache Pinot (master)', url: 'https://github.com/apache/pinot.git', ref: 'master', java: '25', maven: '3.9.12']],
                         MAIN_RANGER: [upstream: [id: 'main-ranger', label: 'Apache Ranger (master)', url: 'https://github.com/apache/ranger.git', ref: 'master', java: '17', maven: '3.9.12']],
-                        MAIN_SPARK: [upstream: [id: 'main-spark', label: 'Apache Spark (master)', url: 'https://github.com/apache/spark.git', ref: 'master', java: '21', maven: '3.9.12']],
+                        MAIN_SPARK: [upstream: [id: 'main-spark', label: 'Apache Spark (master)', url: 'https://github.com/apache/spark.git', ref: 'master', java: '21', maven: '3.10.1']],
                         MAIN_SPARK_RAPIDS: [upstream: [id: 'main-spark-rapids', label: 'NVIDIA Spark RAPIDS (main)', url: 'https://github.com/NVIDIA/spark-rapids.git', ref: 'main', java: '17', maven: '3.9.12']],
                         MAIN_TEZ: [upstream: [id: 'main-tez', label: 'Apache Tez (master)', url: 'https://github.com/apache/tez.git', ref: 'master', java: '21', maven: '3.9.12']],
                         MAIN_TRINO: [upstream: [id: 'main-trino', label: 'Trino (master)', url: 'https://github.com/trinodb/trino.git', ref: 'master', java: '25', maven: '3.9.12']],
