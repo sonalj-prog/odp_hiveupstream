@@ -111,6 +111,17 @@ pipeline {
         booleanParam(name: 'MAIN_PINOT', defaultValue: false, description: 'Apache Pinot (master)')
         booleanParam(name: 'MAIN_RANGER', defaultValue: false, description: 'Apache Ranger (master)')
 
+        // --- Upstream Main-Branch Components (Wave 3/4) ---
+        booleanParam(name: 'MAIN_SPARK', defaultValue: false, description: 'Apache Spark (master)')
+        booleanParam(name: 'MAIN_SPARK_RAPIDS', defaultValue: false, description: 'NVIDIA Spark RAPIDS (main)')
+        booleanParam(name: 'MAIN_TEZ', defaultValue: false, description: 'Apache Tez (master)')
+        booleanParam(name: 'MAIN_TRINO', defaultValue: false, description: 'Trino (master)')
+        booleanParam(name: 'MAIN_TRINO_HADOOP_APACHE', defaultValue: false, description: 'Trino Hadoop Apache (master)')
+        booleanParam(name: 'MAIN_TRINO_HIVE_APACHE', defaultValue: false, description: 'Trino Hive Apache (master)')
+        booleanParam(name: 'MAIN_TRINO_HIVE_JDBC', defaultValue: false, description: 'Trino Hive JDBC (master)')
+        booleanParam(name: 'MAIN_ZEPPELIN', defaultValue: false, description: 'Apache Zeppelin (master)')
+        booleanParam(name: 'MAIN_ZOOKEEPER', defaultValue: false, description: 'Apache ZooKeeper (master)')
+
         // --- Test Scope ---
         string(
             name: 'TESTS',
@@ -222,6 +233,15 @@ pipeline {
                         MAIN_PHOENIX: [upstream: [id: 'main-phoenix', label: 'Apache Phoenix (master)', url: 'https://github.com/apache/phoenix.git', ref: 'master', java: '8', maven: '3.9.12']],
                         MAIN_PINOT: [upstream: [id: 'main-pinot', label: 'Apache Pinot (master)', url: 'https://github.com/apache/pinot.git', ref: 'master', java: '25', maven: '3.9.12']],
                         MAIN_RANGER: [upstream: [id: 'main-ranger', label: 'Apache Ranger (master)', url: 'https://github.com/apache/ranger.git', ref: 'master', java: '17', maven: '3.9.12']],
+                        MAIN_SPARK: [upstream: [id: 'main-spark', label: 'Apache Spark (master)', url: 'https://github.com/apache/spark.git', ref: 'master', java: '21', maven: '3.9.12']],
+                        MAIN_SPARK_RAPIDS: [upstream: [id: 'main-spark-rapids', label: 'NVIDIA Spark RAPIDS (main)', url: 'https://github.com/NVIDIA/spark-rapids.git', ref: 'main', java: '17', maven: '3.9.12']],
+                        MAIN_TEZ: [upstream: [id: 'main-tez', label: 'Apache Tez (master)', url: 'https://github.com/apache/tez.git', ref: 'master', java: '21', maven: '3.9.12']],
+                        MAIN_TRINO: [upstream: [id: 'main-trino', label: 'Trino (master)', url: 'https://github.com/trinodb/trino.git', ref: 'master', java: '25', maven: '3.9.12']],
+                        MAIN_TRINO_HADOOP_APACHE: [upstream: [id: 'main-trino-hadoop-apache', label: 'Trino Hadoop Apache (master)', url: 'https://github.com/trinodb/trino-hadoop-apache.git', ref: 'master', java: '21', maven: '3.9.12']],
+                        MAIN_TRINO_HIVE_APACHE: [upstream: [id: 'main-trino-hive-apache', label: 'Trino Hive Apache (master)', url: 'https://github.com/trinodb/trino-hive-apache.git', ref: 'master', java: '8', maven: '3.9.12']],
+                        MAIN_TRINO_HIVE_JDBC: [upstream: [id: 'main-trino-hive-jdbc', label: 'Trino Hive JDBC (master)', url: 'https://github.com/trinodb/trino-hive-jdbc.git', ref: 'master', java: '21', maven: '3.9.12']],
+                        MAIN_ZEPPELIN: [upstream: [id: 'main-zeppelin', label: 'Apache Zeppelin (master)', url: 'https://github.com/apache/zeppelin.git', ref: 'master', java: '11', maven: '3.9.12']],
+                        MAIN_ZOOKEEPER: [upstream: [id: 'main-zookeeper', label: 'Apache ZooKeeper (master)', url: 'https://github.com/apache/zookeeper.git', ref: 'master', java: '17', maven: '3.9.12']],
                     ]
 
                     def flavor = params.FLAVOR

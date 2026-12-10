@@ -430,6 +430,7 @@ require_local_env() {
         main-camel-kafka-connector|main-druid|main-flink|main-hadoop|main-hbase|main-hbase-connectors|main-hive|main-hudi|main-kafka-connect-hdfs) ;;
         main-nifi|main-ambari|main-ambari-infra) ;;
         main-kinesis-kafka-connector|main-knox|main-livy|main-bigtop|main-oozie|main-ozone|main-phoenix|main-pinot|main-ranger) ;;
+        main-spark|main-spark-rapids|main-tez|main-trino|main-trino-hadoop-apache|main-trino-hive-apache|main-trino-hive-jdbc|main-zeppelin|main-zookeeper) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
         registry-upstream-1-0-0-rc2) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
@@ -2017,6 +2018,12 @@ maven_component_build() {
             main-phoenix) COMPONENT_TOKENS=(phoenix-core-client) ;;
             main-pinot) COMPONENT_TOKENS=(pinot-spi) ;;
             main-ranger) COMPONENT_TOKENS=(agents-common agents-audit agents-cred credentialbuilder intg ranger-common-ha ranger-metrics) ;;
+            main-spark) COMPONENT_TOKENS=(common/sketch common/kvstore common/network-common common/unsafe launcher) ;;
+            main-spark-rapids) COMPONENT_TOKENS=(udf-compiler) ;;
+            main-tez) COMPONENT_TOKENS=(tez-api tez-common tez-runtime-library hadoop-shim) ;;
+            main-trino) COMPONENT_TOKENS=(core/trino-spi core/trino-parser lib/trino-array client/trino-client) ;;
+            main-zeppelin) COMPONENT_TOKENS=(zeppelin-interpreter zeppelin-common) ;;
+            main-zookeeper) COMPONENT_TOKENS=(zookeeper-jute) ;;
         esac
     fi
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
