@@ -431,6 +431,7 @@ require_local_env() {
         main-nifi|main-ambari|main-ambari-infra) ;;
         main-kinesis-kafka-connector|main-knox|main-livy|main-bigtop|main-oozie|main-ozone|main-phoenix|main-pinot|main-ranger) ;;
         main-spark|main-spark-rapids|main-tez|main-trino|main-trino-hadoop-apache|main-trino-hive-apache|main-trino-hive-jdbc|main-zeppelin|main-zookeeper) ;;
+        main-kafka|main-kafka3|main-cruise-control|main-cruise-control3|main-solr|main-sqoop) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
         registry-upstream-1-0-0-rc2) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
@@ -1915,6 +1916,7 @@ maven_component_project() {
 gradle_component_project() {
     case "${PROJECT:-}" in
         gravitino-upstream-1-3-0|registry-upstream-1-0-0-rc2) return 0 ;;
+        main-kafka|main-kafka3|main-cruise-control|main-cruise-control3|main-solr|main-sqoop) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -2187,6 +2189,14 @@ gravitino_build() {
     mkdir -p "$results"
     printf '1\n' > "$results/build-exit-code"
     component_tokens
+    if [ "${#COMPONENT_TOKENS[@]}" -eq 0 ]; then
+        # Default unit-test tasks for the upstream Gradle group.
+        case "${PROJECT:-}" in
+            main-kafka|main-kafka3) COMPONENT_TOKENS=(:clients:unitTest) ;;
+            main-cruise-control|main-cruise-control3) COMPONENT_TOKENS=(:cruise-control-core:test) ;;
+            main-solr) COMPONENT_TOKENS=(:solr:solrj:test) ;;
+        esac
+    fi
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
         tasks=("${COMPONENT_TOKENS[@]}")
     else

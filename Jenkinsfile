@@ -122,6 +122,14 @@ pipeline {
         booleanParam(name: 'MAIN_ZEPPELIN', defaultValue: false, description: 'Apache Zeppelin (master)')
         booleanParam(name: 'MAIN_ZOOKEEPER', defaultValue: false, description: 'Apache ZooKeeper (master)')
 
+        // --- Upstream Main-Branch Components (Gradle group) ---
+        booleanParam(name: 'MAIN_KAFKA', defaultValue: false, description: 'Apache Kafka (trunk)')
+        booleanParam(name: 'MAIN_KAFKA3', defaultValue: false, description: 'Apache Kafka 3.9 (3.9 branch)')
+        booleanParam(name: 'MAIN_CRUISE_CONTROL', defaultValue: false, description: 'LinkedIn Cruise Control (main)')
+        booleanParam(name: 'MAIN_CRUISE_CONTROL3', defaultValue: false, description: 'LinkedIn Cruise Control 3.x (release-3.1.x)')
+        booleanParam(name: 'MAIN_SOLR', defaultValue: false, description: 'Apache Solr (main)')
+        booleanParam(name: 'MAIN_SQOOP', defaultValue: false, description: 'Apache Sqoop (trunk)')
+
         // --- Test Scope ---
         string(
             name: 'TESTS',
@@ -242,6 +250,12 @@ pipeline {
                         MAIN_TRINO_HIVE_JDBC: [upstream: [id: 'main-trino-hive-jdbc', label: 'Trino Hive JDBC (master)', url: 'https://github.com/trinodb/trino-hive-jdbc.git', ref: 'master', java: '21', maven: '3.9.12']],
                         MAIN_ZEPPELIN: [upstream: [id: 'main-zeppelin', label: 'Apache Zeppelin (master)', url: 'https://github.com/apache/zeppelin.git', ref: 'master', java: '11', maven: '3.9.12']],
                         MAIN_ZOOKEEPER: [upstream: [id: 'main-zookeeper', label: 'Apache ZooKeeper (master)', url: 'https://github.com/apache/zookeeper.git', ref: 'master', java: '17', maven: '3.9.12']],
+                        MAIN_KAFKA: [upstream: [id: 'main-kafka', label: 'Apache Kafka (trunk)', url: 'https://github.com/apache/kafka.git', ref: 'trunk', java: '17', maven: '']],
+                        MAIN_KAFKA3: [upstream: [id: 'main-kafka3', label: 'Apache Kafka 3.9 (3.9 branch)', url: 'https://github.com/apache/kafka.git', ref: '3.9', java: '17', maven: '']],
+                        MAIN_CRUISE_CONTROL: [upstream: [id: 'main-cruise-control', label: 'LinkedIn Cruise Control (main)', url: 'https://github.com/linkedin/cruise-control.git', ref: 'main', java: '17', maven: '']],
+                        MAIN_CRUISE_CONTROL3: [upstream: [id: 'main-cruise-control3', label: 'LinkedIn Cruise Control 3.x (release-3.1.x)', url: 'https://github.com/linkedin/cruise-control.git', ref: 'release-3.1.x', java: '17', maven: '']],
+                        MAIN_SOLR: [upstream: [id: 'main-solr', label: 'Apache Solr (main)', url: 'https://github.com/apache/solr.git', ref: 'main', java: '21', maven: '']],
+                        MAIN_SQOOP: [upstream: [id: 'main-sqoop', label: 'Apache Sqoop (trunk)', url: 'https://github.com/apache/sqoop.git', ref: 'trunk', java: '11', maven: '']],
                     ]
 
                     def flavor = params.FLAVOR
