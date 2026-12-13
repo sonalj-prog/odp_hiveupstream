@@ -129,6 +129,7 @@ pipeline {
         booleanParam(name: 'MAIN_CRUISE_CONTROL3', defaultValue: false, description: 'LinkedIn Cruise Control 3.x (release-3.1.x)')
         booleanParam(name: 'MAIN_SOLR', defaultValue: false, description: 'Apache Solr (main)')
         booleanParam(name: 'MAIN_SQOOP', defaultValue: false, description: 'Apache Sqoop (trunk)')
+        booleanParam(name: 'MAIN_SPARK3', defaultValue: false, description: 'Apache Spark 3.5 branch (branch-3.5)')
 
         // --- Test Scope ---
         string(
@@ -256,6 +257,7 @@ pipeline {
                         MAIN_CRUISE_CONTROL3: [upstream: [id: 'main-cruise-control3', label: 'LinkedIn Cruise Control 3.x (release-3.1.x)', url: 'https://github.com/linkedin/cruise-control.git', ref: 'release-3.1.x', java: '17', maven: '']],
                         MAIN_SOLR: [upstream: [id: 'main-solr', label: 'Apache Solr (main)', url: 'https://github.com/apache/solr.git', ref: 'main', java: '21', maven: '']],
                         MAIN_SQOOP: [upstream: [id: 'main-sqoop', label: 'Apache Sqoop (trunk)', url: 'https://github.com/apache/sqoop.git', ref: 'trunk', java: '11', maven: '']],
+                        MAIN_SPARK3: [upstream: [id: 'main-spark3', label: 'Apache Spark 3.5 branch (branch-3.5)', url: 'https://github.com/apache/spark.git', ref: 'branch-3.5', java: '17', maven: '3.9.9']],
                     ]
 
                     def flavor = params.FLAVOR

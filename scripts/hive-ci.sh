@@ -432,6 +432,7 @@ require_local_env() {
         main-kinesis-kafka-connector|main-knox|main-livy|main-bigtop|main-oozie|main-ozone|main-phoenix|main-pinot|main-ranger) ;;
         main-spark|main-spark-rapids|main-tez|main-trino|main-trino-hadoop-apache|main-trino-hive-apache|main-trino-hive-jdbc|main-zeppelin|main-zookeeper) ;;
         main-kafka|main-kafka3|main-cruise-control|main-cruise-control3|main-solr|main-sqoop) ;;
+        main-spark3) ;;
         gravitino-upstream-1-3-0|clickhouse-upstream-25-5-4-38) ;;
         registry-upstream-1-0-0-rc2) ;;
         jupyterhub-upstream-5-2-1|jupyterhub-upstream-5-5-0) ;;
@@ -2020,7 +2021,7 @@ maven_component_build() {
             main-phoenix) COMPONENT_TOKENS=(phoenix-core-client) ;;
             main-pinot) COMPONENT_TOKENS=(pinot-spi) ;;
             main-ranger) COMPONENT_TOKENS=(agents-common agents-audit agents-cred credentialbuilder intg ranger-common-ha ranger-metrics) ;;
-            main-spark) COMPONENT_TOKENS=(common/sketch common/kvstore common/network-common common/unsafe launcher) ;;
+            main-spark|main-spark3) COMPONENT_TOKENS=(common/sketch common/kvstore common/network-common common/unsafe launcher) ;;
             main-spark-rapids) COMPONENT_TOKENS=(udf-compiler) ;;
             main-tez) COMPONENT_TOKENS=(tez-api tez-common tez-runtime-library hadoop-shim) ;;
             main-trino) COMPONENT_TOKENS=(core/trino-spi core/trino-parser lib/trino-array client/trino-client) ;;
@@ -2112,7 +2113,16 @@ allprojects {
     }
     rewriteRepos(repositories)
 }
+// Build scripts add their own mavenCentral() calls while they are evaluated, so
+// also rewrite each project's buildscript and project repositories as they load.
+gradle.beforeProject { project ->
+    rewriteRepos(project.buildscript.repositories)
+    rewriteRepos(project.repositories)
+}
 settingsEvaluated { settings ->
+    if (settings.metaClass.respondsTo(settings, 'getBuildscript')) {
+        rewriteRepos(settings.buildscript.repositories)
+    }
     if (settings.metaClass.respondsTo(settings, 'getPluginManagement')) {
         rewriteRepos(settings.pluginManagement.repositories)
         settings.pluginManagement.repositories.gradlePluginPortal()
