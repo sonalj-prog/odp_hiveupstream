@@ -2129,6 +2129,7 @@ def rewriteSettings = { settings ->
     }
     if (settings.metaClass.respondsTo(settings, 'getPluginManagement')) {
         rewriteRepos(settings.pluginManagement.repositories)
+        settings.pluginManagement.repositories.gradlePluginPortal()
     }
     if (settings.metaClass.respondsTo(settings, 'getDependencyResolutionManagement')) {
         rewriteRepos(settings.dependencyResolutionManagement.repositories)
