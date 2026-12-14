@@ -417,7 +417,7 @@ require_local_env() {
     [[ "$SSH_PORT" =~ ^[0-9]+$ ]] || die "SSH_PORT '$SSH_PORT' is not a number"
     case "$PROJECT" in
         odp-upstream-hive|hive-upstream|pinot-odp|pinot-upstream|hbase-odp|hbase-upstream) ;;
-        airflow-odp-2-8-3|airflow-upstream-2-8-3|airflow-odp-3-2-2|airflow-upstream-3-2-2) ;;
+        airflow-odp-2-8-3|airflow-upstream-2-8-3|airflow-odp-3-2-2|airflow-upstream-3-2-2|airflow-upstream-main) ;;
         celeborn-upstream-0-6-2|celeborn-upstream-0-6-3|flink-upstream-1-19-1|flink-upstream-2-2-1) ;;
         zookeeper-upstream-3-8-4|zookeeper-upstream-3-8-6) ;;
         kafka-upstream-2-8-2) ;;
@@ -1374,7 +1374,7 @@ UV_SHA256_AARCH64="0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9
 
 airflow_project() {
     case "${PROJECT:-}" in
-        airflow-odp-2-8-3|airflow-upstream-2-8-3|airflow-odp-3-2-2|airflow-upstream-3-2-2) return 0 ;;
+        airflow-odp-2-8-3|airflow-upstream-2-8-3|airflow-odp-3-2-2|airflow-upstream-3-2-2|airflow-upstream-main) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -1386,6 +1386,8 @@ airflow_settings() {
         airflow-upstream-2-8-3) AIRFLOW_VERSION=2.8.3; AIRFLOW_FLAVOR=upstream; AIRFLOW_PY_VERSION=3.11 ;;
         airflow-odp-3-2-2)      AIRFLOW_VERSION=3.2.2; AIRFLOW_FLAVOR=odp;      AIRFLOW_PY_VERSION=3.12 ;;
         airflow-upstream-3-2-2) AIRFLOW_VERSION=3.2.2; AIRFLOW_FLAVOR=upstream; AIRFLOW_PY_VERSION=3.12 ;;
+        # main tracks the default branch; its constraints live on the constraints-main branch.
+        airflow-upstream-main)  AIRFLOW_VERSION=main; AIRFLOW_FLAVOR=upstream; AIRFLOW_PY_VERSION=3.12 ;;
         *) die "PROJECT '${PROJECT:-}' is not an Airflow project" ;;
     esac
     AIRFLOW_VENV="${REMOTE_ROOT:?}/venv-airflow-${AIRFLOW_VERSION}-${AIRFLOW_FLAVOR}"
@@ -1680,7 +1682,7 @@ airflow_build() {
     found=$(awk -F'"' '/^__version__ *=/ {print $2; exit}' "$init")
     case "$found" in
         "$AIRFLOW_VERSION"|"$AIRFLOW_VERSION".*|"$AIRFLOW_VERSION"+*) ;;
-        *) die "The checkout reports Airflow '$found', not $AIRFLOW_VERSION. Check the branch." ;;
+        *) [ "$AIRFLOW_VERSION" = "main" ] || die "The checkout reports Airflow '$found', not $AIRFLOW_VERSION. Check the branch." ;;
     esac
     airflow_say "Airflow ${AIRFLOW_VERSION} (${AIRFLOW_FLAVOR}) on Python ${AIRFLOW_PY_VERSION}. Source reports version ${found}."
 
@@ -1806,7 +1808,7 @@ for k in moved:
     imported=$("$py" -c 'import airflow; print(airflow.__version__)' 2>&1) || die "import airflow failed: $imported"
     case "$imported" in
         "$AIRFLOW_VERSION"|"$AIRFLOW_VERSION".*|"$AIRFLOW_VERSION"+*) ;;
-        *) die "The venv imports airflow $imported, not $AIRFLOW_VERSION" ;;
+        *) [ "$AIRFLOW_VERSION" = "main" ] || die "The venv imports airflow $imported, not $AIRFLOW_VERSION" ;;
     esac
     airflow_say "Import check: airflow $imported in $AIRFLOW_VENV"
 
