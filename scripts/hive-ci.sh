@@ -2154,15 +2154,10 @@ run_gradle_with_retry() {
     local src="$REMOTE_ROOT/source" attempt rc=0 before
     local init_script="$REMOTE_ROOT/gradle-mirror.init.gradle"
     write_gradle_mirror_init "$init_script"
-    # Applied script plugins (e.g. Solr's gradle/testing/randomization.gradle) have
-    # their own buildscript { repositories { mavenCentral() } } that Gradle init
-    # scripts do not intercept. Rewrite mavenCentral() in gradle/**/*.gradle to the mirror.
-    if [ -d "$src/gradle" ]; then
-        find "$src/gradle" -type f -name '*.gradle' -exec grep -l 'mavenCentral()' {} + 2>/dev/null \
-            | while IFS= read -r f; do
-                sed -i 's|mavenCentral()|maven { url "https://repo1.acceldata.dev/repository/odp-central/" }|g' "$f" || true
-            done
-    fi
+    # Solr declares its repositories in build-tools/build-infra/declare-repositories.gradle
+    # and uses SOLR_MAVEN_REPO_URL (or -Dsolr.maven.repo.url) in place of mavenCentral().
+    # Gradle init scripts do not reach those buildscript blocks, so Solr reads the mirror here.
+    export SOLR_MAVEN_REPO_URL="https://repo1.acceldata.dev/repository/odp-central/"
     local -a waits=(0 60 180 300)
     for attempt in 1 2 3 4; do
         if [ "$attempt" -gt 1 ]; then
