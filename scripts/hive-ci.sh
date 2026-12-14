@@ -1996,7 +1996,8 @@ maven_component_build() {
     local repo="$HOME/.m2/hive-ci/${BUILD_TAG:-manual}/$PROJECT"
     mkdir -p "$results" "$repo"
     component_tokens
-    if [ "${#COMPONENT_TOKENS[@]}" -eq 0 ]; then
+    # ALL_MODULES=true runs the whole reactor (no -pl selection, no default module list).
+    if [ "${#COMPONENT_TOKENS[@]}" -eq 0 ] && [ "${ALL_MODULES:-false}" != "true" ]; then
         case "$PROJECT" in
             # The full Flink unit suite runs for many hours. The default is flink-core.
             flink-upstream-*) COMPONENT_TOKENS=(flink-core) ;;
@@ -2216,7 +2217,8 @@ gravitino_build() {
     mkdir -p "$results"
     printf '1\n' > "$results/build-exit-code"
     component_tokens
-    if [ "${#COMPONENT_TOKENS[@]}" -eq 0 ]; then
+    # ALL_MODULES=true runs the full Gradle test task (no default task list).
+    if [ "${#COMPONENT_TOKENS[@]}" -eq 0 ] && [ "${ALL_MODULES:-false}" != "true" ]; then
         # Default unit-test tasks for the upstream Gradle group.
         case "${PROJECT:-}" in
             main-kafka|main-kafka3) COMPONENT_TOKENS=(:clients:unitTest) ;;

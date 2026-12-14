@@ -131,6 +131,7 @@ pipeline {
         booleanParam(name: 'MAIN_SQOOP', defaultValue: false, description: 'Apache Sqoop (trunk)')
         booleanParam(name: 'MAIN_SPARK3', defaultValue: false, description: 'Apache Spark 3.5 branch (branch-3.5)')
         booleanParam(name: 'MAIN_AIRFLOW', defaultValue: false, description: 'Apache Airflow (main, Python 3.12)')
+        booleanParam(name: 'ALL_MODULES', defaultValue: false, description: 'Run every module/test task of each selected component instead of the default module subset. Slow: large repos can exceed the 48h pipeline timeout.')
 
         // --- Test Scope ---
         string(
@@ -359,6 +360,7 @@ export REQUIRED_JAVA_MAJOR='${spec.java}'
 export REQUIRED_MAVEN_VERSION='${spec.maven}'
 export AIRFLOW_TEST_PATHS='${tests}'
 export COMPONENT_TEST_MODULES='${tests}'
+export ALL_MODULES='${params.ALL_MODULES ? 'true' : 'false'}'
 export REPO_URL='${spec.url}'
 export REPO_REF='${spec.ref}'
 export PROJECT_LABEL='${spec.label}'
@@ -392,7 +394,7 @@ exit "\$build_rc"
 """, returnStatus: true)
                                     if (rc != 0) {
                                         failed.add("${label} (exit ${rc})")
-                                        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+                                                        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
                                             error("${label} failed with exit ${rc}. Reports are under results/${spec.id}-${item.os}.")
                                         }
                                     }
