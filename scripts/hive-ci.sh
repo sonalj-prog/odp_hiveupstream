@@ -1782,7 +1782,7 @@ for k in moved:
         } > "$results/constraint-overrides.txt"
         local -a ed=(-e "$src/airflow-core" -e "$src/task-sdk" -e "$src/devel-common[basic]")
         if [ "$AIRFLOW_VERSION" = "main" ]; then
-            ed=(-e "$src" "${ed[@]}")
+            ed=(-e "$src" "${ed[@]}" kubernetes)
         fi
         local shared_dir
         for shared_dir in "$src"/shared/*/; do
