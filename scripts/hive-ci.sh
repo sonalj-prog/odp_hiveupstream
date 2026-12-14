@@ -1782,7 +1782,8 @@ for k in moved:
         } > "$results/constraint-overrides.txt"
         local -a ed=(-e "$src/airflow-core" -e "$src/task-sdk" -e "$src/devel-common[basic]")
         if [ "$AIRFLOW_VERSION" = "main" ]; then
-            ed=(-e "$src" "${ed[@]}" kubernetes)
+            # Serialization tests import airflow.providers.cncf.kubernetes.pod_generator.
+            ed=(-e "$src" "${ed[@]}" -e "$src/providers/cncf/kubernetes")
         fi
         local shared_dir
         for shared_dir in "$src"/shared/*/; do
