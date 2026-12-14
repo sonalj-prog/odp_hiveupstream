@@ -2106,7 +2106,11 @@ def rewriteRepos = { repos ->
             }
         }
     }
-    repos.maven { url mirrorUrl }
+    def m = repos.maven { url mirrorUrl }
+    if (repos.size() > 1) {
+        repos.remove(m)
+        repos.addFirst(m)
+    }
 }
 allprojects {
     buildscript {
@@ -2120,18 +2124,21 @@ gradle.beforeProject { project ->
     rewriteRepos(project.buildscript.repositories)
     rewriteRepos(project.repositories)
 }
-settingsEvaluated { settings ->
+def rewriteSettings = { settings ->
     if (settings.metaClass.respondsTo(settings, 'getBuildscript')) {
         rewriteRepos(settings.buildscript.repositories)
     }
     if (settings.metaClass.respondsTo(settings, 'getPluginManagement')) {
         rewriteRepos(settings.pluginManagement.repositories)
-        settings.pluginManagement.repositories.gradlePluginPortal()
     }
     if (settings.metaClass.respondsTo(settings, 'getDependencyResolutionManagement')) {
         rewriteRepos(settings.dependencyResolutionManagement.repositories)
     }
 }
+if (gradle.metaClass.respondsTo(gradle, 'beforeSettings')) {
+    gradle.beforeSettings { settings -> rewriteSettings(settings) }
+}
+settingsEvaluated { settings -> rewriteSettings(settings) }
 EOF
 }
 
