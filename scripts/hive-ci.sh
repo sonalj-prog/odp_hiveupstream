@@ -2098,7 +2098,6 @@ def rewriteRepos = { repos ->
             def u = repo.url.toString()
             if (u.startsWith("https://repo.maven.apache.org/maven2") ||
                 u.startsWith("https://repo1.maven.org/maven2") ||
-                u.startsWith("https://plugins.gradle.org/m2") ||
                 u.startsWith("https://jcenter.bintray.com") ||
                 u.startsWith("http://repo.maven.apache.org/maven2") ||
                 u.startsWith("http://repo1.maven.org/maven2")) {
