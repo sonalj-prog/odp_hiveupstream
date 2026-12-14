@@ -1781,6 +1781,9 @@ for k in moved:
             grep -E "$source_pins" "$constraints" || true
         } > "$results/constraint-overrides.txt"
         local -a ed=(-e "$src/airflow-core" -e "$src/task-sdk" -e "$src/devel-common[basic]")
+        if [ "$AIRFLOW_VERSION" = "main" ]; then
+            ed=(-e "$src" "${ed[@]}")
+        fi
         local shared_dir
         for shared_dir in "$src"/shared/*/; do
             ed+=(-e "${shared_dir%/}")
@@ -2151,6 +2154,15 @@ run_gradle_with_retry() {
     local src="$REMOTE_ROOT/source" attempt rc=0 before
     local init_script="$REMOTE_ROOT/gradle-mirror.init.gradle"
     write_gradle_mirror_init "$init_script"
+    # Applied script plugins (e.g. Solr's gradle/testing/randomization.gradle) have
+    # their own buildscript { repositories { mavenCentral() } } that Gradle init
+    # scripts do not intercept. Rewrite mavenCentral() in gradle/**/*.gradle to the mirror.
+    if [ -d "$src/gradle" ]; then
+        find "$src/gradle" -type f -name '*.gradle' -exec grep -l 'mavenCentral()' {} + 2>/dev/null \
+            | while IFS= read -r f; do
+                sed -i 's|mavenCentral()|maven { url "https://repo1.acceldata.dev/repository/odp-central/" }|g' "$f" || true
+            done
+    fi
     local -a waits=(0 60 180 300)
     for attempt in 1 2 3 4; do
         if [ "$attempt" -gt 1 ]; then
