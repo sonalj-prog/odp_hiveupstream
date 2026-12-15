@@ -85,6 +85,21 @@ pipeline {
         booleanParam(name: 'YUNIKORN', defaultValue: false, description: 'YuniKorn (core + k8shim)')
         booleanParam(name: 'POLARIS', defaultValue: false, description: 'Polaris')
         booleanParam(name: 'CLICKHOUSE_25_5_4_38', defaultValue: false, description: 'ClickHouse (25.5.4.38 / 26.3.15.1, CMake/gtest)')
+        booleanParam(name: 'AMBARI_3_0_0', defaultValue: false, description: 'Ambari 3.0.0 (release-3.0.0)')
+        booleanParam(name: 'CRUISE_CONTROL_2_5_84', defaultValue: false, description: 'Cruise Control 2.5.84')
+        booleanParam(name: 'CRUISE_CONTROL_2_5_137', defaultValue: false, description: 'Cruise Control 2.5.137')
+        booleanParam(name: 'DRUID_29_0_1', defaultValue: false, description: 'Druid 29.0.1')
+        booleanParam(name: 'HADOOP_3_3_6', defaultValue: false, description: 'Hadoop 3.3.6')
+        booleanParam(name: 'KNOX_2_0_0', defaultValue: false, description: 'Knox 2.0.0 (v2.0.0 branch)')
+        booleanParam(name: 'LIVY_0_8_0', defaultValue: false, description: 'Livy 0.8.0-incubating')
+        booleanParam(name: 'OOZIE_5_2_1', defaultValue: false, description: 'Oozie 5.2.1')
+        booleanParam(name: 'OZONE_1_4_1', defaultValue: false, description: 'Ozone 1.4.1')
+        booleanParam(name: 'PHOENIX_5_2_1', defaultValue: false, description: 'Phoenix 5.2.1')
+        booleanParam(name: 'SPARK_2_4_8', defaultValue: false, description: 'Spark 2.4.8')
+        booleanParam(name: 'SQOOP_1_4_7', defaultValue: false, description: 'Sqoop 1.4.7-rc0 (closest public tag to ODP 1.4.8)')
+        booleanParam(name: 'TEZ_0_10_4', defaultValue: false, description: 'Tez 0.10.4')
+        booleanParam(name: 'TRINO_GATEWAY_15', defaultValue: false, description: 'Trino Gateway 15')
+        booleanParam(name: 'ZEPPELIN_0_12_0', defaultValue: false, description: 'Zeppelin 0.12.0')
 
         // --- Upstream Main-Branch Components (Wave 1) ---
         booleanParam(name: 'MAIN_CAMEL_KAFKA_CONNECTOR', defaultValue: false, description: 'Apache Camel Kafka Connector (main)')
@@ -188,7 +203,7 @@ pipeline {
                             odp: [id: 'pinot-odp', label: 'Acceldata ODP Pinot', url: 'https://github.com/acceldata-io/pinot.git', ref: 'ODP-main', java: '17', maven: '3.9.12'],
                         ],
                         HBASE_2_6: [
-                            upstream: [id: 'hbase-upstream', label: 'Apache HBase 2.6', url: 'https://github.com/apache/hbase.git', ref: 'branch-2.6', java: '8', maven: '3.9.6'],
+                            upstream: [id: 'hbase-upstream', label: 'Apache HBase 2.6.2', url: 'https://github.com/apache/hbase.git', ref: 'rel/2.6.2', java: '8', maven: '3.9.6'],
                             odp: [id: 'hbase-odp', label: 'Acceldata ODP HBase', url: 'https://github.com/acceldata-io/hbase.git', ref: 'ODP-main', java: '8', maven: '3.9.6'],
                         ],
                         AIRFLOW_2_8_3: [
@@ -223,7 +238,24 @@ pipeline {
                         TRINO_481: [upstream: [id: 'trino-upstream-481', label: 'Trino 481', url: 'https://github.com/trinodb/trino.git', ref: '481', java: '25', maven: '3.9.12']],
                         TRINO_GATEWAY_17: [upstream: [id: 'trino-gateway-upstream-17', label: 'Trino Gateway 17', url: 'https://github.com/trinodb/trino-gateway.git', ref: '17', java: '25', maven: '3.9.12']],
                         YUNIKORN: [upstream: [id: 'yunikorn-upstream-1-10-0', label: 'Apache YuniKorn 1.10.0', url: 'https://github.com/apache/yunikorn-core.git', ref: 'v1.10.0', java: '', maven: '']],
-                        MAIN_CAMEL_KAFKA_CONNECTOR: [upstream: [id: 'main-camel-kafka-connector', label: 'Apache Camel Kafka Connector (main)', url: 'https://github.com/apache/camel-kafka-connector.git', ref: 'main', java: '17', maven: '3.9.12']],
+                        AMBARI_3_0_0: [upstream: [id: 'ambari-upstream-3-0-0', label: 'Apache Ambari 3.0.0', url: 'https://github.com/apache/ambari.git', ref: 'release-3.0.0', java: '17', maven: '3.9.9']],
+                        CRUISE_CONTROL_2_5_84: [upstream: [id: 'cruise-control-upstream-2-5-84', label: 'LinkedIn Cruise Control 2.5.84', url: 'https://github.com/linkedin/cruise-control.git', ref: '2.5.84', java: '11', maven: '']],
+                        CRUISE_CONTROL_2_5_137: [upstream: [id: 'cruise-control-upstream-2-5-137', label: 'LinkedIn Cruise Control 2.5.137', url: 'https://github.com/linkedin/cruise-control.git', ref: '2.5.137', java: '11', maven: '']],
+                        DRUID_29_0_1: [upstream: [id: 'druid-upstream-29-0-1', label: 'Apache Druid 29.0.1', url: 'https://github.com/apache/druid.git', ref: 'druid-29.0.1', java: '17', maven: '3.9.12']],
+                        HADOOP_3_3_6: [upstream: [id: 'hadoop-upstream-3-3-6', label: 'Apache Hadoop 3.3.6', url: 'https://github.com/apache/hadoop.git', ref: 'rel/release-3.3.6', java: '8', maven: '3.9.9']],
+                        KAFKA3_3_7_2: [upstream: [id: 'kafka-upstream-3-7-2', label: 'Apache Kafka 3.7.2', url: 'https://github.com/apache/kafka.git', ref: '3.7.2', java: '11', maven: '']],
+                        KAFKA4_4_3_0: [upstream: [id: 'kafka-upstream-4-3-0', label: 'Apache Kafka 4.3.0', url: 'https://github.com/apache/kafka.git', ref: '4.3.0', java: '17', maven: '']],
+                        KNOX_2_0_0: [upstream: [id: 'knox-upstream-2-0-0', label: 'Apache Knox 2.0.0', url: 'https://github.com/apache/knox.git', ref: 'v2.0.0', java: '8', maven: '3.9.9']],
+                        LIVY_0_8_0: [upstream: [id: 'livy-upstream-0-8-0', label: 'Apache Livy 0.8.0', url: 'https://github.com/apache/incubator-livy.git', ref: 'v0.8.0-incubating', java: '8', maven: '3.9.9']],
+                        OOZIE_5_2_1: [upstream: [id: 'oozie-upstream-5-2-1', label: 'Apache Oozie 5.2.1', url: 'https://github.com/apache/oozie.git', ref: 'release-5.2.1', java: '8', maven: '3.9.9']],
+                        OZONE_1_4_1: [upstream: [id: 'ozone-upstream-1-4-1', label: 'Apache Ozone 1.4.1', url: 'https://github.com/apache/ozone.git', ref: 'ozone-1.4.1', java: '8', maven: '3.9.9']],
+                        PHOENIX_5_2_1: [upstream: [id: 'phoenix-upstream-5-2-1', label: 'Apache Phoenix 5.2.1', url: 'https://github.com/apache/phoenix.git', ref: '5.2.1', java: '8', maven: '3.9.9']],
+                        SPARK_2_4_8: [upstream: [id: 'spark-upstream-2-4-8', label: 'Apache Spark 2.4.8', url: 'https://github.com/apache/spark.git', ref: 'v2.4.8', java: '8', maven: '3.9.6']],
+                        SQOOP_1_4_7: [upstream: [id: 'sqoop-upstream-1-4-7', label: 'Apache Sqoop 1.4.7-rc0 (closest to ODP 1.4.8)', url: 'https://github.com/apache/sqoop.git', ref: 'release-1.4.7-rc0', java: '8', maven: '']],
+                        TEZ_0_10_4: [upstream: [id: 'tez-upstream-0-10-4', label: 'Apache Tez 0.10.4', url: 'https://github.com/apache/tez.git', ref: 'rel/release-0.10.4', java: '8', maven: '3.9.9']],
+                        TRINO_GATEWAY_15: [upstream: [id: 'trino-gateway-upstream-15', label: 'Trino Gateway 15', url: 'https://github.com/trinodb/trino-gateway.git', ref: '15', java: '21', maven: '3.9.12']],
+                        ZEPPELIN_0_12_0: [upstream: [id: 'zeppelin-upstream-0-12-0', label: 'Apache Zeppelin 0.12.0', url: 'https://github.com/apache/zeppelin.git', ref: 'v0.12.0', java: '11', maven: '3.9.9']],
+                                                MAIN_CAMEL_KAFKA_CONNECTOR: [upstream: [id: 'main-camel-kafka-connector', label: 'Apache Camel Kafka Connector (main)', url: 'https://github.com/apache/camel-kafka-connector.git', ref: 'main', java: '17', maven: '3.9.12']],
                         MAIN_DRUID: [upstream: [id: 'main-druid', label: 'Apache Druid (master)', url: 'https://github.com/apache/druid.git', ref: 'master', java: '25', maven: '3.9.12']],
                         MAIN_FLINK: [upstream: [id: 'main-flink', label: 'Apache Flink (master)', url: 'https://github.com/apache/flink.git', ref: 'master', java: '17', maven: '3.9.16']],
                         MAIN_HADOOP: [upstream: [id: 'main-hadoop', label: 'Apache Hadoop (trunk)', url: 'https://github.com/apache/hadoop.git', ref: 'trunk', java: '17', maven: '3.9.12']],

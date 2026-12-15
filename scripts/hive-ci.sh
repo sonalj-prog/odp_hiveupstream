@@ -421,13 +421,16 @@ require_local_env() {
         airflow-odp-2-8-3|airflow-upstream-2-8-3|airflow-odp-3-2-2|airflow-upstream-3-2-2|airflow-upstream-main) ;;
         celeborn-upstream-0-6-2|celeborn-upstream-0-6-3|flink-upstream-1-19-1|flink-upstream-2-2-1) ;;
         zookeeper-upstream-3-8-4|zookeeper-upstream-3-8-6) ;;
-        kafka-upstream-2-8-2) ;;
+        kafka-upstream-2-8-2|kafka-upstream-3-7-2|kafka-upstream-4-3-0) ;;
         nifi-upstream-1-28-1|nifi-upstream-2-7-2) ;;
         ranger-upstream-2-5-0|ranger-upstream-2-9-0) ;;
         seatunnel-upstream-2-3-13) ;;
-        spark-upstream-3-5-5|spark-upstream-4-1-1|spark-rapids-upstream-26-02-2) ;;
-        trino-upstream-472|trino-upstream-481|trino-gateway-upstream-17) ;;
+        spark-upstream-2-4-8|spark-upstream-3-5-5|spark-upstream-4-1-1|spark-rapids-upstream-26-02-2) ;;
+        trino-upstream-472|trino-upstream-481|trino-gateway-upstream-15|trino-gateway-upstream-17) ;;
         yunikorn-upstream-1-10-0) ;;
+        ambari-upstream-3-0-0|druid-upstream-29-0-1|hadoop-upstream-3-3-6|knox-upstream-2-0-0|livy-upstream-0-8-0) ;;
+        oozie-upstream-5-2-1|ozone-upstream-1-4-1|phoenix-upstream-5-2-1|tez-upstream-0-10-4|zeppelin-upstream-0-12-0) ;;
+        cruise-control-upstream-2-5-84|cruise-control-upstream-2-5-137|sqoop-upstream-1-4-7) ;;
         main-camel-kafka-connector|main-druid|main-flink|main-hadoop|main-hbase|main-hbase-connectors|main-hive|main-hudi|main-kafka-connect-hdfs) ;;
         main-nifi|main-ambari|main-ambari-infra) ;;
         main-kinesis-kafka-connector|main-knox|main-livy|main-bigtop|main-oozie|main-ozone|main-phoenix|main-pinot|main-ranger) ;;
@@ -1916,6 +1919,8 @@ maven_component_project() {
         celeborn-upstream-*|flink-upstream-*|zookeeper-upstream-*) return 0 ;;
         nifi-upstream-*|ranger-upstream-*|seatunnel-upstream-*) return 0 ;;
         spark-upstream-*|spark-rapids-upstream-*|trino-upstream-*|trino-gateway-upstream-*) return 0 ;;
+        ambari-upstream-*|druid-upstream-*|hadoop-upstream-*|knox-upstream-*|livy-upstream-*) return 0 ;;
+        oozie-upstream-*|ozone-upstream-*|phoenix-upstream-*|tez-upstream-*|zeppelin-upstream-*) return 0 ;;
         main-*) return 0 ;;
         *) return 1 ;;
     esac
@@ -1924,6 +1929,8 @@ maven_component_project() {
 gradle_component_project() {
     case "${PROJECT:-}" in
         gravitino-upstream-1-3-0|registry-upstream-1-0-0-rc2) return 0 ;;
+        kafka-upstream-3-7-2|kafka-upstream-4-3-0) return 0 ;;
+        cruise-control-upstream-2-5-84|cruise-control-upstream-2-5-137|sqoop-upstream-1-4-7) return 0 ;;
         main-kafka|main-kafka3|main-cruise-control|main-cruise-control3|main-solr|main-sqoop) return 0 ;;
         *) return 1 ;;
     esac
@@ -2223,9 +2230,10 @@ gravitino_build() {
     if [ "${#COMPONENT_TOKENS[@]}" -eq 0 ] && [ "${ALL_MODULES:-false}" != "true" ]; then
         # Default unit-test tasks for the upstream Gradle group.
         case "${PROJECT:-}" in
-            main-kafka|main-kafka3) COMPONENT_TOKENS=(:clients:unitTest) ;;
-            main-cruise-control|main-cruise-control3) COMPONENT_TOKENS=(:cruise-control-core:test) ;;
+            main-kafka|main-kafka3|kafka-upstream-3-7-2|kafka-upstream-4-3-0) COMPONENT_TOKENS=(:clients:unitTest) ;;
+            main-cruise-control|main-cruise-control3|cruise-control-upstream-2-5-84|cruise-control-upstream-2-5-137) COMPONENT_TOKENS=(:cruise-control-core:test) ;;
             main-solr) COMPONENT_TOKENS=(:solr:solrj:test) ;;
+            sqoop-upstream-1-4-7) COMPONENT_TOKENS=(test) ;;
         esac
     fi
     if [ "${#COMPONENT_TOKENS[@]}" -gt 0 ]; then
