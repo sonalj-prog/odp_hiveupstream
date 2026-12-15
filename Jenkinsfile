@@ -100,6 +100,12 @@ pipeline {
         booleanParam(name: 'TEZ_0_10_4', defaultValue: false, description: 'Tez 0.10.4')
         booleanParam(name: 'TRINO_GATEWAY_15', defaultValue: false, description: 'Trino Gateway 15')
         booleanParam(name: 'ZEPPELIN_0_12_0', defaultValue: false, description: 'Zeppelin 0.12.0')
+        booleanParam(name: 'TRINO_HADOOP_APACHE_3_3_5_3', defaultValue: false, description: 'Trino Hadoop Apache 3.3.5-3')
+        booleanParam(name: 'TRINO_HIVE_APACHE_3_1_2_23', defaultValue: false, description: 'Trino Hive Apache 3.1.2-23 (closest public tag to ODP 3.1.2-24)')
+        booleanParam(name: 'TRINO_HIVE_JDBC_0_13_1_10', defaultValue: false, description: 'Trino Hive JDBC 0.13.1-10')
+        booleanParam(name: 'POLARIS_1_7_0', defaultValue: false, description: 'Apache Polaris 1.7.0')
+        booleanParam(name: 'BIGTOP_3_1_0', defaultValue: false, description: 'Apache Bigtop 3.1.0')
+        booleanParam(name: 'SOLR_8_11_3', defaultValue: false, description: 'Lucene/Solr 8.11.3 (lucene-solr monorepo tag)')
 
         // --- Upstream Main-Branch Components (Wave 1) ---
         booleanParam(name: 'MAIN_CAMEL_KAFKA_CONNECTOR', defaultValue: false, description: 'Apache Camel Kafka Connector (main)')
@@ -255,6 +261,12 @@ pipeline {
                         TEZ_0_10_4: [upstream: [id: 'tez-upstream-0-10-4', label: 'Apache Tez 0.10.4', url: 'https://github.com/apache/tez.git', ref: 'rel/release-0.10.4', java: '8', maven: '3.9.9']],
                         TRINO_GATEWAY_15: [upstream: [id: 'trino-gateway-upstream-15', label: 'Trino Gateway 15', url: 'https://github.com/trinodb/trino-gateway.git', ref: '15', java: '21', maven: '3.9.12']],
                         ZEPPELIN_0_12_0: [upstream: [id: 'zeppelin-upstream-0-12-0', label: 'Apache Zeppelin 0.12.0', url: 'https://github.com/apache/zeppelin.git', ref: 'v0.12.0', java: '11', maven: '3.9.9']],
+                                                TRINO_HADOOP_APACHE_3_3_5_3: [upstream: [id: 'trino-hadoop-apache-upstream-3-3-5-3', label: 'Trino Hadoop Apache 3.3.5-3', url: 'https://github.com/trinodb/trino-hadoop-apache.git', ref: '3.3.5-3', java: '8', maven: '3.9.12']],
+                        TRINO_HIVE_APACHE_3_1_2_23: [upstream: [id: 'trino-hive-apache-upstream-3-1-2-23', label: 'Trino Hive Apache 3.1.2-23', url: 'https://github.com/trinodb/trino-hive-apache.git', ref: '3.1.2-23', java: '8', maven: '3.9.12']],
+                        TRINO_HIVE_JDBC_0_13_1_10: [upstream: [id: 'trino-hive-jdbc-upstream-0-13-1-10', label: 'Trino Hive JDBC 0.13.1-10', url: 'https://github.com/trinodb/trino-hive-jdbc.git', ref: '0.13.1-10', java: '8', maven: '3.9.12']],
+                        POLARIS_1_7_0: [upstream: [id: 'polaris-upstream-1-7-0', label: 'Apache Polaris 1.7.0', url: 'https://github.com/apache/polaris.git', ref: 'apache-polaris-1.7.0', java: '21', maven: '3.9.12']],
+                        BIGTOP_3_1_0: [upstream: [id: 'bigtop-upstream-3-1-0', label: 'Apache Bigtop 3.1.0', url: 'https://github.com/apache/bigtop.git', ref: 'release-3.1.0', java: '8', maven: '3.9.9']],
+                        SOLR_8_11_3: [upstream: [id: 'solr-upstream-8-11-3', label: 'Apache Lucene-Solr 8.11.3', url: 'https://github.com/apache/lucene-solr.git', ref: 'releases/lucene-solr/8.11.3', java: '11', maven: '']],
                                                 MAIN_CAMEL_KAFKA_CONNECTOR: [upstream: [id: 'main-camel-kafka-connector', label: 'Apache Camel Kafka Connector (main)', url: 'https://github.com/apache/camel-kafka-connector.git', ref: 'main', java: '17', maven: '3.9.12']],
                         MAIN_DRUID: [upstream: [id: 'main-druid', label: 'Apache Druid (master)', url: 'https://github.com/apache/druid.git', ref: 'master', java: '25', maven: '3.9.12']],
                         MAIN_FLINK: [upstream: [id: 'main-flink', label: 'Apache Flink (master)', url: 'https://github.com/apache/flink.git', ref: 'master', java: '17', maven: '3.9.16']],
