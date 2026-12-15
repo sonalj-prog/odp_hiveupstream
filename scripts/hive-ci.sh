@@ -1191,6 +1191,10 @@ remote_build() {
         clickhouse_build
         return
     fi
+    if ant_component_project; then
+        sqoop_ant_build
+        return
+    fi
     if gradle_component_project; then
         gravitino_build
         return
@@ -1933,8 +1937,16 @@ gradle_component_project() {
     case "${PROJECT:-}" in
         gravitino-upstream-1-3-0|registry-upstream-1-0-0-rc2) return 0 ;;
         kafka-upstream-3-7-2|kafka-upstream-4-3-0) return 0 ;;
-        cruise-control-upstream-2-5-84|cruise-control-upstream-2-5-137|sqoop-upstream-1-4-7|solr-upstream-8-11-3) return 0 ;;
+        # sqoop-upstream-1-4-7 is Ant (release-1.4.7-rc0 has build.xml, no gradlew).
+        cruise-control-upstream-2-5-84|cruise-control-upstream-2-5-137|solr-upstream-8-11-3) return 0 ;;
         main-kafka|main-kafka3|main-cruise-control|main-cruise-control3|main-solr|main-sqoop) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+ant_component_project() {
+    case "${PROJECT:-}" in
+        sqoop-upstream-1-4-7) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -1984,7 +1996,7 @@ component_collect_reports() {
         rel="${file#"$src"/}"
         mkdir -p "$dest/$(dirname "$rel")"
         cp "$file" "$dest/$rel"
-    done < <(find "$src" -type f -name 'TEST-*.xml' \( -path '*/target/surefire-reports/*' -o -path '*/target/test-reports/*' -o -path '*/build/test-results/*' \))
+    done < <(find "$src" -type f -name 'TEST-*.xml' \( -path '*/target/surefire-reports/*' -o -path '*/target/test-reports/*' -o -path '*/build/test-results/*' -o -path '*/build/test/*' \))
 }
 
 # Succeeds only when the reports in $1 contain at least one test case. A tool
@@ -2218,6 +2230,60 @@ kafka_build() {
     fi
 }
 
+# Sqoop 1.4.7-rc0 is Ant + Ivy (no Gradle wrapper). XML junit reports land in build/test.
+ensure_ant() {
+    local tools="$HOME/hive-ci-tools" ver="1.10.14" dest ant_bin
+    if command -v ant >/dev/null 2>&1; then
+        printf 'Ant already on PATH: %s\n' "$(ant -version 2>&1 | head -n 1)"
+        return 0
+    fi
+    dest="$tools/apache-ant-${ver}"
+    ant_bin="$dest/bin"
+    if [ ! -x "$ant_bin/ant" ]; then
+        mkdir -p "$tools"
+        local name="apache-ant-${ver}-bin.tar.gz"
+        local base="https://archive.apache.org/dist/ant/binaries"
+        curl -fsSL --retry 3 -o "$tools/$name" "$base/$name" \
+            || die "Could not download Apache Ant ${ver}"
+        rm -rf "$dest"
+        tar -xzf "$tools/$name" -C "$tools"
+        rm -f "$tools/$name"
+    fi
+    export PATH="$ant_bin:$PATH"
+    hash -r
+    command -v ant >/dev/null 2>&1 || die "ant is still not on PATH after install"
+    ant -version | head -n 1
+}
+
+sqoop_ant_build() {
+    : "${REMOTE_ROOT:?}"
+    local src="$REMOTE_ROOT/source" results="$REMOTE_ROOT/results"
+    local log="$results/ant-build.log" rc=0 count_rc=0
+    mkdir -p "$results"
+    printf '1\n' > "$results/build-exit-code"
+    [ -f "$src/build.xml" ] || die "Sqoop Ant build.xml missing under $src"
+    ensure_ant
+    printf 'Ant test (xml junit) for %s on Java %s\n' "${PROJECT}" "${REQUIRED_JAVA_MAJOR:-unknown}"
+    printf 'ant -Dtest.junit.output.format=xml test\n' > "$results/ant-command.txt"
+    : > "$log"
+    set +e
+    (
+        cd "$src" && ant -Dtest.junit.output.format=xml test
+    ) 2>&1 | tee -a "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    printf '%s\n' "$rc" > "$results/build-exit-code"
+    component_collect_reports
+    component_count_tests "$results/surefire-reports" || count_rc=1
+    if [ "$rc" != "0" ]; then
+        exit "$rc"
+    fi
+    if [ "$count_rc" != "0" ]; then
+        printf 'No unit test case was reported. The run is not a pass.\n'
+        exit 1
+    fi
+}
+
 # Gradle components: Gravitino and Schema Registry (upstream RC). The default is
 # the test task on every module. Skipping Docker and integration tests matches
 # the project's own CI.
@@ -2236,7 +2302,6 @@ gravitino_build() {
             main-kafka|main-kafka3|kafka-upstream-3-7-2|kafka-upstream-4-3-0) COMPONENT_TOKENS=(:clients:unitTest) ;;
             main-cruise-control|main-cruise-control3|cruise-control-upstream-2-5-84|cruise-control-upstream-2-5-137) COMPONENT_TOKENS=(:cruise-control-core:test) ;;
             main-solr) COMPONENT_TOKENS=(:solr:solrj:test) ;;
-            sqoop-upstream-1-4-7) COMPONENT_TOKENS=(test) ;;
             solr-upstream-8-11-3) COMPONENT_TOKENS=(test) ;;
         esac
     fi

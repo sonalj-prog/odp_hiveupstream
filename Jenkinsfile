@@ -314,7 +314,8 @@ pipeline {
                         if (!(params[paramName] instanceof Boolean) || !params[paramName]) {
                             return
                         }
-                        if (['RHEL8', 'RHEL9', 'RHEL10', 'UBUNTU20', 'UBUNTU22'].contains(paramName)) {
+                        // OS targets and run options — not components
+                        if (['RHEL8', 'RHEL9', 'RHEL10', 'UBUNTU20', 'UBUNTU22', 'ALL_MODULES'].contains(paramName)) {
                             return
                         }
                         def entry = hiveProjects[paramName]
