@@ -168,6 +168,16 @@ EOF
     patch_trino_web_ui_flow_check "$trino_pom" >/dev/null
     [ "$(grep -c '<skip>true</skip>' "$trino_pom")" = "2" ] || die "Trino Flow check skip should be idempotent"
     rm -f "$trino_pom"
+    local nifi_root nifi_pom
+    nifi_root=$(mktemp -d)
+    mkdir -p "$nifi_root/minifi/minifi-assembly"
+    nifi_pom="$nifi_root/minifi/minifi-assembly/pom.xml"
+    printf '%s\n' '<commons.daemon.mirror.url>https://repo1.maven.org/maven2/commons-daemon/commons-daemon/${commons.daemon.version}</commons.daemon.mirror.url>' > "$nifi_pom"
+    patch_nifi_commons_daemon_mirror "$nifi_root" >/dev/null
+    grep -q 'https://repo1.acceldata.dev/repository/odp-central/commons-daemon/' "$nifi_pom" || die "NiFi mirror rewrite should replace repo1.maven.org"
+    patch_nifi_commons_daemon_mirror "$nifi_root" >/dev/null
+    [ "$(grep -c 'repo1.maven.org' "$nifi_pom")" = "0" ] || die "NiFi mirror rewrite should be idempotent"
+    rm -rf "$nifi_root"
     (COMPONENT_TEST_MODULES='flink-core,flink-runtime *'; component_tokens; [ "${#COMPONENT_TOKENS[@]}" = "3" ]) || die "component_tokens should split on spaces and commas"
     (COMPONENT_TEST_MODULES=''; component_tokens; [ "${#COMPONENT_TOKENS[@]}" = "0" ]) || die "empty COMPONENT_TEST_MODULES should give no tokens"
     printf 'self-test-ok\n'
@@ -932,6 +942,9 @@ remote_checkout() {
                 patch_trino_web_ui_flow_check "$REMOTE_ROOT/source/core/trino-web-ui/pom.xml"
             fi
             ;;
+        nifi-upstream-*|main-nifi)
+            patch_nifi_commons_daemon_mirror "$REMOTE_ROOT/source"
+            ;;
     esac
 }
 
@@ -975,6 +988,92 @@ patch_trino_web_ui_flow_check() {
     mv "$tmp" "$pom"
     grep -Fq 'hive-ci: skip flow check on glibc < 2.29' "$pom" || die "Trino web UI Flow check skip was not applied"
     printf 'Skipped Trino web UI Flow checks: Flow needs GLIBC_2.29 and this host is older. Web UI packaging still runs.\n'
+}
+
+# NiFi minifi-assembly downloads commons-daemon with Ant <get> from
+# repo1.maven.org. That host returns HTTP 429 for these test machines, and the
+# whole reactor then stops before unit tests. Point the download at the same
+# Acceldata mirror Maven already uses.
+patch_nifi_commons_daemon_mirror() {
+    local src="$1" pom
+    pom=$(find "$src" -path '*/minifi-assembly/pom.xml' -print | head -n 1)
+    [ -n "$pom" ] && [ -f "$pom" ] || return 0
+    if grep -Fq 'https://repo1.acceldata.dev/repository/odp-central/commons-daemon/' "$pom"; then
+        printf 'NiFi commons-daemon download already uses the Acceldata mirror.\n'
+        return 0
+    fi
+    grep -Fq 'https://repo1.maven.org/maven2/commons-daemon/' "$pom" || return 0
+    local tmp
+    tmp=$(mktemp)
+    sed 's#https://repo1.maven.org/maven2/commons-daemon/#https://repo1.acceldata.dev/repository/odp-central/commons-daemon/#g' "$pom" > "$tmp"
+    mv "$tmp" "$pom"
+    grep -Fq 'https://repo1.acceldata.dev/repository/odp-central/commons-daemon/' "$pom" \
+        || die "NiFi commons-daemon mirror rewrite failed"
+    printf 'NiFi commons-daemon download now uses the Acceldata Maven mirror.\n'
+}
+
+# Ranger antrun calls python3. Zeppelin tests call python. Some RHEL 8 hosts
+# have neither on PATH, and a missing python leaves Zeppelin interpreter tests
+# hung. Use the host interpreter when it exists, otherwise install CPython
+# with the uv already used by the Airflow jobs.
+ensure_python_cmds() {
+    local bindir="${REMOTE_ROOT:?}/pybin" py3="" uv_bin=""
+    mkdir -p "$bindir"
+    if command -v python3 >/dev/null 2>&1; then
+        py3=$(command -v python3)
+    else
+        uv_bin="$HOME/hive-ci-tools/uv-0.13.9/uv"
+        if [ ! -x "$uv_bin" ]; then
+            uv_bin=$(command -v uv || true)
+        fi
+        [ -n "$uv_bin" ] && [ -x "$uv_bin" ] || die "python3 is missing and uv is not installed to provide it"
+        export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$HOME/hive-ci-tools/uv-python}"
+        "$uv_bin" python install 3.11 >/dev/null
+        py3=$("$uv_bin" python find 3.11) || die "uv could not install Python 3.11"
+    fi
+    [ -x "$py3" ] || die "Python interpreter is not executable: $py3"
+    if ! command -v python3 >/dev/null 2>&1; then
+        ln -sfn "$py3" "$bindir/python3"
+    fi
+    if ! command -v python >/dev/null 2>&1; then
+        printf '#!/bin/sh\nexec "%s" "$@"\n' "$py3" > "$bindir/python"
+        chmod 755 "$bindir/python"
+    fi
+    export PATH="$bindir:$PATH"
+    hash -r
+    command -v python3 >/dev/null 2>&1 || die "python3 is still not on PATH"
+    command -v python >/dev/null 2>&1 || die "python is still not on PATH"
+    printf 'Python for this run: python3=%s python=%s\n' "$(command -v python3)" "$(command -v python)"
+}
+
+# Oozie 5.2.1 resolves org.glassfish.jaxb:txw2:2.4.0-b180608.0325 through the
+# jax-maven-plugin. That build was removed from Maven Central and from the
+# Acceldata mirror, so phase 1 stops at oozie-fluent-job-api. Install the
+# nearest published txw2 under the missing coordinates in this run's repo.
+ensure_oozie_txw2() {
+    local repo="$1" settings="$2" missing="2.4.0-b180608.0325" donor="2.4.0-b180830.0438"
+    local base="https://repo1.acceldata.dev/repository/odp-central/org/glassfish/jaxb/txw2"
+    local work jar
+    if curl -fsSL --max-time 20 -o /dev/null "$base/$missing/txw2-$missing.pom" >/dev/null 2>&1; then
+        printf 'txw2 %s is available from the Acceldata mirror.\n' "$missing"
+        return 0
+    fi
+    work="$REMOTE_ROOT/txw2-shim"
+    mkdir -p "$work" "$repo"
+    jar="$work/txw2-$donor.jar"
+    if [ ! -f "$jar" ]; then
+        curl -fsSL --retry 4 --retry-delay 5 -o "$jar" "$base/$donor/txw2-$donor.jar" \
+            || die "Could not download txw2 $donor to stand in for missing $missing"
+    fi
+    mvn -B -ntp -q --settings="$settings" "-Dmaven.repo.local=$repo" \
+        org.apache.maven.plugins:maven-install-plugin:3.1.1:install-file \
+        -Dfile="$jar" \
+        -DgroupId=org.glassfish.jaxb \
+        -DartifactId=txw2 \
+        -Dversion="$missing" \
+        -Dpackaging=jar \
+        || die "Could not install txw2 shim $missing into $repo"
+    printf 'Installed txw2 %s as missing %s in %s\n' "$donor" "$missing" "$repo"
 }
 
 write_central_mirror_settings() {
@@ -1329,6 +1428,15 @@ remote_build() {
 **/dbinstall/**/*.java
 **/TestSchemaToolForMetastore.java
 EOF
+    # Apache Hive 4.1.0 loads the Develocity Maven extension before any module
+    # is read. Without the Acceldata mirror that download hits Maven Central
+    # and the build exits before tests. The settings file is per run.
+    if [ "$PROJECT" = "hive-upstream" ]; then
+        local hive_settings="$REMOTE_ROOT/hive-settings.xml"
+        write_central_mirror_settings "$hive_settings"
+        common+=("--settings=$hive_settings")
+        printf 'Maven Central is served by https://repo1.acceldata.dev/repository/odp-central/ for this run.\n'
+    fi
     if [ "$PROJECT" = "odp-upstream-hive" ]; then
         # ODP-main requests *.3.3.6.6-SNAPSHOT. Those snapshots are not in
         # the Acceldata repositories. 3.3.6.6-1011 is the published release
@@ -2180,6 +2288,14 @@ maven_component_build() {
     write_central_mirror_settings "$settings"
     common+=(--settings="$settings")
     printf 'Maven Central is served by https://repo1.acceldata.dev/repository/odp-central/ for this run.\n'
+    case "$PROJECT" in
+        ranger-upstream-*|zeppelin-upstream-*|nifi-upstream-*|main-ranger|main-zeppelin|main-nifi)
+            ensure_python_cmds
+            ;;
+        oozie-upstream-*|main-oozie)
+            ensure_oozie_txw2 "$repo" "$settings"
+            ;;
+    esac
     : > "$results/maven-command.txt"
     case "$PROJECT" in
         spark-upstream-*|spark-rapids-upstream-*|trino-upstream-*|trino-gateway-upstream-*)
