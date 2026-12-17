@@ -140,6 +140,34 @@ EOF
     (PROJECT=clickhouse-upstream-25-5-4-38; clickhouse_project) || die "ClickHouse should be the ClickHouse component"
     if (PROJECT=airflow-odp-3-2-2; maven_component_project); then die "Airflow must not be a Maven component"; fi
     if (PROJECT=gravitino-upstream-1-3-0; maven_component_project); then die "Gravitino must not be a Maven component"; fi
+    local trino_pom
+    trino_pom=$(mktemp)
+    cat > "$trino_pom" << 'EOF'
+                    <execution>
+                        <id>package (webapp)</id>
+                        <configuration>
+                            <arguments>run package</arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>check (webapp)</id>
+                        <configuration>
+                            <arguments>run check</arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>check (webapp-preview)</id>
+                        <configuration>
+                            <arguments>run check</arguments>
+                        </configuration>
+                    </execution>
+EOF
+    patch_trino_web_ui_flow_check "$trino_pom" >/dev/null
+    [ "$(grep -c '<skip>true</skip>' "$trino_pom")" = "2" ] || die "Trino Flow check skip should apply to both check executions"
+    grep -A3 '<id>package (webapp)</id>' "$trino_pom" | grep -q '<skip>true</skip>' && die "Trino package execution must not be skipped"
+    patch_trino_web_ui_flow_check "$trino_pom" >/dev/null
+    [ "$(grep -c '<skip>true</skip>' "$trino_pom")" = "2" ] || die "Trino Flow check skip should be idempotent"
+    rm -f "$trino_pom"
     (COMPONENT_TEST_MODULES='flink-core,flink-runtime *'; component_tokens; [ "${#COMPONENT_TOKENS[@]}" = "3" ]) || die "component_tokens should split on spaces and commas"
     (COMPONENT_TEST_MODULES=''; component_tokens; [ "${#COMPONENT_TOKENS[@]}" = "0" ]) || die "empty COMPONENT_TEST_MODULES should give no tokens"
     printf 'self-test-ok\n'
@@ -898,6 +926,55 @@ remote_checkout() {
     if clickhouse_project; then
         clickhouse_submodules
     fi
+    case "${PROJECT:-}" in
+        trino-upstream-*|main-trino)
+            if glibc_older_than_229; then
+                patch_trino_web_ui_flow_check "$REMOTE_ROOT/source/core/trino-web-ui/pom.xml"
+            fi
+            ;;
+    esac
+}
+
+# Trino 472 Flow's Linux binary needs GLIBC_2.29. RHEL 8 ships 2.28, so
+# `npm run check` dies after the web UI jars are already built and Maven
+# never reaches the unit tests. Packaging still runs.
+glibc_older_than_229() {
+    local ver
+    ver=$(ldd --version 2>/dev/null | awk 'NR==1 { print $NF; exit }')
+    [ -n "$ver" ] || return 1
+    awk -v v="$ver" 'BEGIN {
+        split(v, a, ".")
+        if (a[1] + 0 < 2) exit 0
+        if (a[1] + 0 > 2) exit 1
+        if (a[2] + 0 < 29) exit 0
+        exit 1
+    }'
+}
+
+patch_trino_web_ui_flow_check() {
+    local pom="$1" tmp
+    [ -f "$pom" ] || return 0
+    if grep -Fq 'hive-ci: skip flow check on glibc < 2.29' "$pom"; then
+        printf 'Trino web UI Flow check is already skipped.\n'
+        return 0
+    fi
+    tmp=$(mktemp)
+    awk '
+        BEGIN { in_check = 0; inserted = 0 }
+        $0 ~ /<id>check \(webapp/ { in_check = 1 }
+        in_check && $0 ~ /<configuration>/ && !inserted {
+            print
+            print "                            <skip>true</skip>"
+            print "                            <!-- hive-ci: skip flow check on glibc < 2.29 -->"
+            inserted = 1
+            next
+        }
+        $0 ~ /<\/execution>/ { in_check = 0; inserted = 0 }
+        { print }
+    ' "$pom" > "$tmp"
+    mv "$tmp" "$pom"
+    grep -Fq 'hive-ci: skip flow check on glibc < 2.29' "$pom" || die "Trino web UI Flow check skip was not applied"
+    printf 'Skipped Trino web UI Flow checks: Flow needs GLIBC_2.29 and this host is older. Web UI packaging still runs.\n'
 }
 
 write_central_mirror_settings() {
