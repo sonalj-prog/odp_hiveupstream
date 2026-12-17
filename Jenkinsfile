@@ -152,7 +152,7 @@ pipeline {
         booleanParam(name: 'MAIN_SQOOP', defaultValue: false, description: 'Apache Sqoop (trunk)')
         booleanParam(name: 'MAIN_SPARK3', defaultValue: false, description: 'Apache Spark 3.5 branch (branch-3.5)')
         booleanParam(name: 'MAIN_AIRFLOW', defaultValue: false, description: 'Apache Airflow (main, Python 3.12)')
-        booleanParam(name: 'ALL_MODULES', defaultValue: false, description: 'Run every module/test task of each selected component instead of the default module subset. Slow: large repos can exceed the 48h pipeline timeout.')
+        booleanParam(name: 'ALL_MODULES', defaultValue: false, description: 'Run every module/test task of each selected component instead of the default module subset. Airflow runs the full unit suite; HBase uses runAllTests. Slow: large repos can exceed the 48h pipeline timeout.')
 
         // --- Test Scope ---
         string(

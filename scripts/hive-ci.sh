@@ -1129,7 +1129,15 @@ pinot_build() {
 # modules; the Jenkins result still fails from the Surefire reports.
 hbase_build() {
     local log="$REMOTE_ROOT/results/maven-build.log"
-    local profile="${TEST_PROFILE:-runSmallTests}"
+    local profile="${TEST_PROFILE:-}"
+    if [ -z "$profile" ]; then
+        # ALL_MODULES=true runs every HBase unit/medium/large test, not only small tests.
+        if [ "${ALL_MODULES:-false}" = "true" ]; then
+            profile="runAllTests"
+        else
+            profile="runSmallTests"
+        fi
+    fi
     local zk="${ODP_ZOOKEEPER_VERSION:-3.8.4}"
     case "$profile" in
         runSmallTests|runDevTests|runAllTests) ;;
@@ -1671,8 +1679,10 @@ airflow_build() {
     local paths="${AIRFLOW_TEST_PATHS:-}"
     local init found uv_bin
     local rc=0 ranger_rc=0 final_rc=0
+    local skip_db=1
     local -a path_args=()
     local -a cov=()
+    local -a pytest_extra=()
 
     mkdir -p "$results/pytest-reports" "$REMOTE_ROOT/airflow-home"
     AIRFLOW_LOG="$results/airflow-build.log"
@@ -1697,7 +1707,19 @@ airflow_build() {
     airflow_say "Airflow ${AIRFLOW_VERSION} (${AIRFLOW_FLAVOR}) on Python ${AIRFLOW_PY_VERSION}. Source reports version ${found}."
 
     if [ -z "$paths" ]; then
-        if [ "$AIRFLOW_VERSION" = "2.8.3" ]; then
+        if [ "${ALL_MODULES:-false}" = "true" ]; then
+            # Full unit suite, matching ODP TESTS=<comp>:all (not system/provider/integration).
+            if [ "$AIRFLOW_VERSION" = "2.8.3" ]; then
+                paths="tests"
+            else
+                paths="airflow-core/tests"
+            fi
+            skip_db=0
+            pytest_extra+=(--continue-on-collection-errors)
+            [ -d "$src/tests/system" ] && pytest_extra+=(--ignore=tests/system)
+            [ -d "$src/tests/providers" ] && pytest_extra+=(--ignore=tests/providers)
+            [ -d "$src/tests/integration" ] && pytest_extra+=(--ignore=tests/integration)
+        elif [ "$AIRFLOW_VERSION" = "2.8.3" ]; then
             paths="tests/utils tests/serialization"
         else
             paths="airflow-core/tests/unit/utils airflow-core/tests/unit/serialization"
@@ -1836,10 +1858,17 @@ for k in moved:
     # time, so date-based tests fail on hosts east of UTC without this.
     export TZ=UTC
     local xml_name="TEST-airflow-${AIRFLOW_VERSION}-${AIRFLOW_FLAVOR}-unit.xml"
-    airflow_say "Unit tests: pytest ${path_args[*]} --skip-db-tests (serial; DB-marked tests are skipped)"
+    local -a pytest_flags=(-p no:cacheprovider -q)
+    if [ "$skip_db" = "1" ]; then
+        pytest_flags=(--skip-db-tests "${pytest_flags[@]}")
+        airflow_say "Unit tests: pytest ${path_args[*]} --skip-db-tests (serial; DB-marked tests are skipped)"
+    else
+        airflow_say "Unit tests: pytest ${path_args[*]} ${pytest_extra[*]} (full unit suite; DB-marked tests included)"
+    fi
+    pytest_flags+=("${pytest_extra[@]+"${pytest_extra[@]}"}")
     set +e
     (
-        cd "$src" && "$py" -m pytest "${path_args[@]}" --skip-db-tests -p no:cacheprovider -q \
+        cd "$src" && "$py" -m pytest "${path_args[@]}" "${pytest_flags[@]}" \
             --junitxml="$results/pytest-reports/$xml_name" "${cov[@]}"
     ) 2>&1 | tee -a "$AIRFLOW_LOG"
     rc=${PIPESTATUS[0]}
@@ -1887,7 +1916,7 @@ for k in moved:
     cat > "$results/not-run.txt" << EOF
 Not run by this pipeline: integration, system, and external-service tests
 (marked integration, system, backend, or quarantined; they need live services).
-Database-marked unit tests are skipped by --skip-db-tests.
+$(if [ "$skip_db" = "1" ]; then printf '%s\n' 'Database-marked unit tests are skipped by --skip-db-tests.'; else printf '%s\n' 'ALL_MODULES=true: full unit suite, including database-marked tests.'; fi)
 Unit paths: ${path_args[*]}
 EOF
     if [ -s "$results/known-failures.txt" ]; then
