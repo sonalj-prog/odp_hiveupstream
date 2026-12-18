@@ -1139,23 +1139,33 @@ EOF
 }
 
 # A 429 or a half-written download leaves *.lastUpdated markers, and sometimes
-# an HTML error page saved as a POM. Maven then reports the artifact as
-# present but unavailable and will not use a good copy until those files go.
+# an HTML error page saved as a POM or a truncated JAR (Premature end of
+# Content-Length). Maven then treats the bad file as present and will not
+# re-fetch until those files go.
 purge_repo_failures() {
     local repo="$HOME/.m2/hive-ci/$PROJECT"
-    local list pom
+    local list pom marker artifact
     case "$PROJECT" in
         hbase-*)
             # HBase uses the default ~/.m2. Only the failure markers go, so a
             # 429 on one download is retried instead of being remembered.
             if [ -d "$HOME/.m2/repository" ]; then
-                find "$HOME/.m2/repository" -type f -name '*.lastUpdated' -delete 2>/dev/null || true
+                while IFS= read -r -d '' marker; do
+                    artifact="${marker%.lastUpdated}"
+                    rm -f "$marker" "$artifact"
+                done < <(find "$HOME/.m2/repository" -type f -name '*.lastUpdated' -print0 2>/dev/null || true)
             fi
             return 0
             ;;
     esac
     [ -d "$repo" ] || return 0
-    find "$repo" -type f \( -name '*.lastUpdated' -o -name '*.part' \) -delete
+    # Drop the incomplete artifact beside each *.lastUpdated / *.part marker.
+    # Leaving the truncated JAR is what broke Trino #236 (icu4j 72.1).
+    while IFS= read -r -d '' marker; do
+        artifact="${marker%.lastUpdated}"
+        artifact="${artifact%.part}"
+        rm -f "$marker" "$artifact"
+    done < <(find "$repo" -type f \( -name '*.lastUpdated' -o -name '*.part' \) -print0 2>/dev/null || true)
     list=$(mktemp)
     find "$repo" -type f -name '*.pom' -print0 > "$list"
     while IFS= read -r -d '' pom; do
@@ -1198,9 +1208,11 @@ run_logged_maven() {
     fi
 }
 
-# Maven Central answers 429 when -U rechecks every artifact. Drop clean on a
-# retry and resume at the module named in the log, so a 4 hour install is not
-# thrown away. Non-429 failures are not retried. mvn_rc is the caller's variable.
+# Maven Central answers 429 when -U rechecks every artifact, and the Acceldata
+# mirror sometimes returns a truncated body (Premature end of Content-Length).
+# Drop clean on a retry and resume at the module named in the log, so a long
+# install is not thrown away. Only transient download failures are retried.
+# mvn_rc is the caller's variable.
 run_maven_phase() {
     local log="$1" mode="$2"
     shift 2
@@ -1208,10 +1220,11 @@ run_maven_phase() {
     local attempt before rf arg skip_next
     local -a waits=(0 60 180 300)
     local -a next=()
+    local retry_re='429|Too Many Requests|Premature end of Content-Length|Could not transfer artifact|Connection reset|Unexpected end of file from server'
     for attempt in 1 2 3 4; do
         purge_repo_failures
         if [ "$attempt" -gt 1 ]; then
-            printf 'Maven hit HTTP 429. Retry %s of 4 after %s seconds.\n' "$attempt" "${waits[attempt-1]}"
+            printf 'Maven hit a download/rate-limit failure. Retry %s of 4 after %s seconds.\n' "$attempt" "${waits[attempt-1]}"
             sleep "${waits[attempt-1]}"
             mode=append
         fi
@@ -1224,9 +1237,12 @@ run_maven_phase() {
         if [ "$mvn_rc" = "0" ]; then
             return 0
         fi
-        if [ "$attempt" -eq 4 ] || ! tail -c +$((before + 1)) "$log" | grep -Eq '429|Too Many Requests'; then
+        if [ "$attempt" -eq 4 ] || ! tail -c +$((before + 1)) "$log" | grep -Eq "$retry_re"; then
             return 0
         fi
+        # Drop directories for artifacts named in transfer errors (truncated jars
+        # can remain without a *.lastUpdated sibling).
+        purge_failed_transfer_artifacts "$log" "$before"
         next=()
         skip_next=0
         for arg in "${args[@]}"; do
@@ -1247,6 +1263,28 @@ run_maven_phase() {
         fi
         args=("${next[@]}")
     done
+}
+
+# Remove local-repo dirs for group:artifact:type:version mentioned after a
+# truncated or failed transfer so the next attempt re-downloads a full copy.
+purge_failed_transfer_artifacts() {
+    local log="$1" before="$2"
+    local repo="$HOME/.m2/hive-ci/$PROJECT"
+    local line ga path g a v rest
+    [ -d "$repo" ] || return 0
+    [ -f "$log" ] || return 0
+    while IFS= read -r line; do
+        ga=$(printf '%s\n' "$line" | grep -oE '[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+:(jar|pom|war|zip):[a-zA-Z0-9._-]+' | head -n 1 || true)
+        [ -n "$ga" ] || continue
+        g=${ga%%:*}; rest=${ga#*:}
+        a=${rest%%:*}; rest=${rest#*:}
+        rest=${rest#*:}; v=$rest
+        path="$repo/${g//.//}/$a/$v"
+        if [ -d "$path" ]; then
+            printf 'Purging truncated download %s\n' "$path"
+            rm -rf "$path"
+        fi
+    done < <(tail -c +$((before + 1)) "$log" | grep -E 'Premature end of Content-Length|Could not transfer artifact' || true)
 }
 
 # Pinot's build script is ./mvnw -T 4 with tests on and -fn, heap -Xms512m -Xmx6g.
