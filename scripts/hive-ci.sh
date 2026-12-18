@@ -1296,16 +1296,18 @@ pinot_build() {
     fi
 }
 
-# HBase: package without tests, then run the chosen profile (runSmallTests,
+# HBase: install without tests, then run the chosen profile (runSmallTests,
 # runDevTests or runAllTests). The remote ~/.m2/settings.xml is never replaced:
 # it carries the Maven mirror that the manual HBase build needed, so no
-# --settings and no private local repository are passed. ODP HBase asks for
+# private local repository is passed. ODP HBase asks for
 # zookeeper 3.8.4.${odp.release.version}, an unpublished snapshot, so only the
-# ODP build overrides -Dzookeeper.version. A test failure does not skip later
-# modules; the Jenkins result still fails from the Surefire reports.
+# ODP build overrides -Dzookeeper.version.
+# Failures are kept in Surefire/Allure; Maven must not abort the reactor on the
+# first failing module (HBase defaults surefire.testFailureIgnore=false).
 hbase_build() {
     local log="$REMOTE_ROOT/results/maven-build.log"
     local profile="${TEST_PROFILE:-}"
+    local count_rc=0
     if [ -z "$profile" ]; then
         # ALL_MODULES=true runs every HBase unit/medium/large test, not only small tests.
         if [ "${ALL_MODULES:-false}" = "true" ]; then
@@ -1348,16 +1350,28 @@ hbase_build() {
         printf 'Maven exit code: %s\n' "$mvn_rc"
         exit "$mvn_rc"
     fi
-    printf 'Phase 2: run tests with profile %s.\n' "$profile"
+    printf 'Phase 2: run tests with profile %s. Failures are reported by Allure, not by Maven.\n' "$profile"
+    # HBase pom wires <testFailureIgnore>${surefire.testFailureIgnore}</testFailureIgnore>
+    # with default false, so -Dmaven.test.failure.ignore alone does not keep the
+    # reactor going after a single surefire failure. Set the HBase property too.
     run_maven_phase "$log" append "${common[@]}" \
         -DskipTests=false \
         -Dmaven.test.failure.ignore=true \
+        -Dsurefire.testFailureIgnore=true \
         --fail-at-end \
         -P "$profile" \
         test
     printf 'Maven exit code: %s\n' "$mvn_rc"
+    printf '%s\n' "$mvn_rc" > "$REMOTE_ROOT/results/build-exit-code"
+    component_collect_reports
+    component_count_tests "$REMOTE_ROOT/results/surefire-reports" || count_rc=1
     if [ "$mvn_rc" != "0" ]; then
         exit "$mvn_rc"
+    fi
+    if [ "$count_rc" != "0" ]; then
+        printf '1\n' > "$REMOTE_ROOT/results/build-exit-code"
+        printf 'No unit test case was reported. The run is not a pass.\n'
+        exit 1
     fi
 }
 
