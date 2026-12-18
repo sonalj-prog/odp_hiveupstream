@@ -739,10 +739,39 @@ remote_bootstrap_tools() {
         [ "$java_major" = "1" ] && java_major=$(printf '%s' "$java_version" | cut -d. -f2)
     fi
 
+    # Prefer a real JDK (javac present). RHEL's java often lives under jre/bin,
+    # which made Celeborn/ZooKeeper fail with "No compiler is provided" / missing javac.
+    resolve_jdk_home() {
+        local candidate="$1" parent
+        if [ -x "$candidate/bin/javac" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+        # .../jre -> sibling or parent JDK
+        if [ "$(basename "$candidate")" = "jre" ]; then
+            parent=$(dirname "$candidate")
+            if [ -x "$parent/bin/javac" ]; then
+                printf '%s\n' "$parent"
+                return 0
+            fi
+        fi
+        return 1
+    }
+
     if [ "$java_major" = "$REQUIRED_JAVA_MAJOR" ]; then
         printf 'Java %s already on PATH; not installing.\n' "$java_version"
         java_home=$(dirname "$(dirname "$(abs_bin java)")")
-    else
+        if ! java_home=$(resolve_jdk_home "$java_home"); then
+            printf 'PATH Java %s is a JRE without javac; installing a user-level JDK under %s\n' \
+                "$java_version" "$tools"
+            java_major=""
+        else
+            export JAVA_HOME="$java_home"
+            export PATH="$java_home/bin:$PATH"
+            hash -r
+        fi
+    fi
+    if [ "$java_major" != "$REQUIRED_JAVA_MAJOR" ]; then
         printf 'Java %s is required; found "%s". Installing a user-level JDK under %s\n' \
             "$REQUIRED_JAVA_MAJOR" "${java_version:-none}" "$tools"
         local arch jdk_arch
