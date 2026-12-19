@@ -974,6 +974,15 @@ remote_checkout() {
         nifi-upstream-*|main-nifi)
             patch_nifi_commons_daemon_mirror "$REMOTE_ROOT/source"
             ;;
+        livy-upstream-*|main-livy)
+            patch_livy_incubator_disclaimer "$REMOTE_ROOT/source/pom.xml"
+            ;;
+        sqoop-upstream-*|main-sqoop)
+            patch_sqoop_maven_repos "$REMOTE_ROOT/source"
+            ;;
+        hadoop-upstream-*|main-hadoop)
+            patch_hadoop_catalog_yarn "$REMOTE_ROOT/source"
+            ;;
     esac
 }
 
@@ -1041,6 +1050,114 @@ patch_nifi_commons_daemon_mirror() {
     printf 'NiFi commons-daemon download now uses the Acceldata Maven mirror.\n'
 }
 
+# Livy 0.8.0-incubating still asks for apache-incubator-disclaimer-resource-bundle
+# 1.2-SNAPSHOT. That snapshot was removed from repository.apache.org, so the
+# parent POM never finishes process-resource-bundles. 1.5 is the first release
+# still published on Maven Central.
+patch_livy_incubator_disclaimer() {
+    local pom="$1" tmp
+    [ -f "$pom" ] || return 0
+    if grep -Fq 'apache-incubator-disclaimer-resource-bundle:1.5' "$pom"; then
+        printf 'Livy incubator disclaimer bundle is already 1.5.\n'
+        return 0
+    fi
+    grep -Fq 'apache-incubator-disclaimer-resource-bundle:1.2-SNAPSHOT' "$pom" || return 0
+    tmp=$(mktemp)
+    sed 's/apache-incubator-disclaimer-resource-bundle:1.2-SNAPSHOT/apache-incubator-disclaimer-resource-bundle:1.5/g' "$pom" > "$tmp"
+    mv "$tmp" "$pom"
+    grep -Fq 'apache-incubator-disclaimer-resource-bundle:1.5' "$pom" \
+        || die "Livy incubator disclaimer rewrite failed"
+    printf 'Livy incubator disclaimer bundle now uses released 1.5 instead of missing 1.2-SNAPSHOT.\n'
+}
+
+# Sqoop 1.4.7 Ant downloads Ivy from repo2.maven.org. That hostname does not
+# resolve on these test machines. Point Ant <get> and Ivy at the Acceldata mirror.
+patch_sqoop_maven_repos() {
+    local src="$1" file tmp
+    local mirror="https://repo1.acceldata.dev/repository/odp-central"
+    for file in "$src/build.xml" "$src/ivy/ivysettings.xml"; do
+        [ -f "$file" ] || continue
+        if grep -Fq "$mirror" "$file" && ! grep -Eq 'repo2\.maven\.org|repo1\.maven\.org' "$file"; then
+            continue
+        fi
+        tmp=$(mktemp)
+        sed -e "s#http://repo2.maven.org/maven2#${mirror}#g" \
+            -e "s#https://repo2.maven.org/maven2#${mirror}#g" \
+            -e "s#http://repo1.maven.org/maven2#${mirror}#g" \
+            -e "s#https://repo1.maven.org/maven2#${mirror}#g" \
+            "$file" > "$tmp"
+        mv "$tmp" "$file"
+    done
+    grep -Fq "$mirror/org/apache/ivy/ivy/" "$src/build.xml" \
+        || die "Sqoop Ivy download was not pointed at the Acceldata mirror"
+    printf 'Sqoop Ivy and Maven downloads now use the Acceldata mirror.\n'
+}
+
+# Hadoop 3.3.6 catalog-webapp runs yarn with Node 12. Current apidoc
+# dependencies require Node >= 14, so yarn exits 1 on engine checks. Ignore
+# engines for this packaging step; the unit tests do not run those CLIs.
+patch_hadoop_catalog_yarn() {
+    local src="$1"
+    local pom yarnrc
+    pom=$(find "$src" -path '*/hadoop-yarn-applications-catalog-webapp/pom.xml' -print | head -n 1)
+    yarnrc=$(find "$src" -path '*/hadoop-yarn-applications-catalog-webapp/.yarnrc' -print | head -n 1)
+    [ -n "$pom" ] && [ -f "$pom" ] || return 0
+    if ! grep -Fq 'hive-ci: ignore yarn engines on Node 12' "$pom"; then
+        local tmp
+        tmp=$(mktemp)
+        awk '
+            BEGIN { in_yarn = 0; inserted = 0 }
+            $0 ~ /<id>yarn install<\/id>/ { in_yarn = 1 }
+            in_yarn && $0 ~ /<\/execution>/ && !inserted {
+                print "                        <configuration>"
+                print "                            <arguments>install --ignore-engines</arguments>"
+                print "                            <!-- hive-ci: ignore yarn engines on Node 12 -->"
+                print "                        </configuration>"
+                inserted = 1
+                in_yarn = 0
+            }
+            { print }
+        ' "$pom" > "$tmp"
+        mv "$tmp" "$pom"
+        grep -Fq 'hive-ci: ignore yarn engines on Node 12' "$pom" \
+            || die "Hadoop catalog-webapp yarn engine skip was not applied"
+    fi
+    if [ -n "$yarnrc" ] && [ -f "$yarnrc" ] && ! grep -Fq -- '--ignore-engines true' "$yarnrc"; then
+        printf '\n--ignore-engines true\n' >> "$yarnrc"
+    fi
+    printf 'Hadoop catalog-webapp yarn install ignores Node engine checks.\n'
+}
+
+# ODP images put Hadoop YARN on PATH as /usr/bin/yarn. frontend-maven-plugin
+# runs the yarn goal from its own install, but a PATH collision still breaks
+# helper scripts. Prefer a real Yarn 1 binary when the host yarn is Hadoop.
+ensure_yarnpkg_on_path() {
+    local bindir="${REMOTE_ROOT:?}/jsbin" yarn_bin=""
+    mkdir -p "$bindir"
+    if command -v yarn >/dev/null 2>&1; then
+        yarn_bin=$(command -v yarn)
+        if yarn --version 2>/dev/null | grep -Eq '^[0-9]+\.[0-9]+'; then
+            printf 'Yarn on PATH is already Yarn pkg: %s\n' "$yarn_bin"
+            return 0
+        fi
+        printf 'Host yarn is Hadoop YARN (%s). Hiding it for this JavaScript build.\n' "$yarn_bin"
+    fi
+    cat > "$bindir/yarn" << EOF
+#!/bin/sh
+# Prefer Yarn installed by frontend-maven-plugin. Never hand off to Hadoop YARN.
+found=\$(find "$REMOTE_ROOT/source" -path '*/node/yarn/*/bin/yarn' -type f 2>/dev/null | head -n 1)
+if [ -n "\$found" ] && [ -x "\$found" ]; then
+    exec "\$found" "\$@"
+fi
+echo "yarnpkg is not installed yet" >&2
+exit 127
+EOF
+    chmod 755 "$bindir/yarn"
+    export PATH="$bindir:$PATH"
+    hash -r
+    printf 'JavaScript yarn wrapper is first on PATH: %s\n' "$bindir/yarn"
+}
+
 # Ranger antrun calls python3. Zeppelin tests call python. Some RHEL 8 hosts
 # have neither on PATH, and a missing python leaves Zeppelin interpreter tests
 # hung. Use the host interpreter when it exists, otherwise install CPython
@@ -1105,6 +1222,39 @@ ensure_oozie_txw2() {
     printf 'Installed txw2 %s as missing %s in %s\n' "$donor" "$missing" "$repo"
 }
 
+# Ranger 2.5.0 kylin-plugin depends on Kylin 4.0.4, whose POM lists
+# repo.spring.io/libs-snapshot. That host now returns HTTP 401, and Maven
+# treats 401 as a hard failure even when the artifact lives elsewhere.
+# RoaringBitmap 0.7.36-os-kylin-r1 is also gone from public repos. Install the
+# published 0.7.36 bits under the Kylin coordinates in this run's repo.
+ensure_ranger_kylin_artifacts() {
+    local repo="$1" settings="$2"
+    local work="$REMOTE_ROOT/kylin-shim"
+    local base="https://repo1.acceldata.dev/repository/odp-central"
+    local roaring_ver="0.7.36" kylin_ver="0.7.36-os-kylin-r1"
+    mkdir -p "$work" "$repo"
+    if [ ! -f "$work/RoaringBitmap-$roaring_ver.jar" ]; then
+        curl -fsSL --retry 4 --retry-delay 5 -o "$work/RoaringBitmap-$roaring_ver.jar" \
+            "$base/org/roaringbitmap/RoaringBitmap/$roaring_ver/RoaringBitmap-$roaring_ver.jar" \
+            || die "Could not download RoaringBitmap $roaring_ver to stand in for $kylin_ver"
+    fi
+    if [ ! -f "$work/RoaringBitmap-$roaring_ver.pom" ]; then
+        curl -fsSL --retry 4 --retry-delay 5 -o "$work/RoaringBitmap-$roaring_ver.pom" \
+            "$base/org/roaringbitmap/RoaringBitmap/$roaring_ver/RoaringBitmap-$roaring_ver.pom" \
+            || die "Could not download RoaringBitmap $roaring_ver POM"
+    fi
+    mvn -B -ntp -q --settings="$settings" "-Dmaven.repo.local=$repo" \
+        org.apache.maven.plugins:maven-install-plugin:3.1.1:install-file \
+        -Dfile="$work/RoaringBitmap-$roaring_ver.jar" \
+        -DpomFile="$work/RoaringBitmap-$roaring_ver.pom" \
+        -DgroupId=org.roaringbitmap \
+        -DartifactId=RoaringBitmap \
+        -Dversion="$kylin_ver" \
+        -Dpackaging=jar \
+        || die "Could not install RoaringBitmap shim $kylin_ver into $repo"
+    printf 'Installed RoaringBitmap %s as missing %s in %s\n' "$roaring_ver" "$kylin_ver" "$repo"
+}
+
 write_central_mirror_settings() {
     local dest="$1"
     cat > "$dest" << 'EOF'
@@ -1116,6 +1266,12 @@ write_central_mirror_settings() {
       <name>Acceldata mirror of Maven Central</name>
       <url>https://repo1.acceldata.dev/repository/odp-central/</url>
       <mirrorOf>central</mirrorOf>
+    </mirror>
+    <mirror>
+      <id>acceldata-spring-snapshots-bypass</id>
+      <name>Avoid repo.spring.io HTTP 401 during dependency resolution</name>
+      <url>https://repo1.acceldata.dev/repository/odp-central/</url>
+      <mirrorOf>spring-snapshots</mirrorOf>
     </mirror>
   </mirrors>
 </settings>
@@ -2061,7 +2217,8 @@ for k in moved:
         # installs kubernetes and the Google provider from its requirements.
         local extras="devel-tests" extra_pkgs=(numpy deltalake)
         if [ "$AIRFLOW_FLAVOR" = "upstream" ]; then
-            extras="devel-tests,google,cncf.kubernetes"
+            # tests/ imports airflow.providers.celery, which is not in devel-tests.
+            extras="devel-tests,google,cncf.kubernetes,celery"
         fi
         airflow_say "Installing the Airflow 2.8.3 source tree (editable) with extras [${extras}] and ${extra_pkgs[*]}"
         "${pip[@]}" -e "${src}[${extras}]" "${extra_pkgs[@]}"
@@ -2370,11 +2527,19 @@ maven_component_build() {
     common+=(--settings="$settings")
     printf 'Maven Central is served by https://repo1.acceldata.dev/repository/odp-central/ for this run.\n'
     case "$PROJECT" in
-        ranger-upstream-*|zeppelin-upstream-*|nifi-upstream-*|main-ranger|main-zeppelin|main-nifi)
+        ranger-upstream-*|main-ranger)
+            ensure_python_cmds
+            ensure_ranger_kylin_artifacts "$repo" "$settings"
+            ;;
+        zeppelin-upstream-*|nifi-upstream-*|main-zeppelin|main-nifi)
             ensure_python_cmds
             ;;
         oozie-upstream-*|main-oozie)
             ensure_oozie_txw2 "$repo" "$settings"
+            ;;
+        hadoop-upstream-*|main-hadoop)
+            ensure_yarnpkg_on_path
+            common+=(-Dfrontend.yarn.arguments="install --ignore-engines")
             ;;
     esac
     : > "$results/maven-command.txt"
